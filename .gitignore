@@ -1,0 +1,20 @@
+# 依赖与测试产物
+node_modules/
+.cache/
+*.log
+
+# 运行时密钥（绝不提交）
+*.tmp
+device.json
+state.json
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 打包时从 app/index.html 复制生成，不提交
+bridge/public/
+
+# 本地会话/运行残留（不进仓库）
+.config-13977/
+.workbuddy/

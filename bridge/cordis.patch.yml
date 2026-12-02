@@ -1,0 +1,13 @@
+# dsh-remote-bridge bundle layer
+# name 用相对路径：DSH 会把相对 name 锚定到本 patch 文件所在目录，
+# 这样无论安装目录叫什么都能加载本 bundle 的 index.js。
+- insert:
+    - id: dsh-remote-bridge
+      name: './index.js'
+      config:
+        enabled: true
+        port: 37891
+        transport: auto
+        maxPromptBytes: 262144
+        maxHistoryMessages: 300
+        canExecuteCommands: false
