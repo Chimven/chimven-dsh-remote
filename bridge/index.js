@@ -76,6 +76,14 @@ function applyInner(ctx, config = {}) {
             log(`[pair] 已刷新配对码=${p.code}`)
           } catch { /* ignore */ }
         },
+        // 手机通过 /api/pair/code 取到新码后同步本地状态与 pair.json
+        onPairCode: (code) => {
+          try {
+            state.pairCode = code
+            state.pairUrl = pairingUrl(state.publicUrl, code, device.publicKey, cfg.pagesUrl)
+            publishPair(state)
+          } catch { /* ignore */ }
+        },
       })
       gatewayRef = gateway
       const addr = await gateway.start(cfg.port, cfg.host)
@@ -116,6 +124,48 @@ function applyInner(ctx, config = {}) {
         } catch { /* ignore */ }
       }, 30000)
       refreshTimer.unref?.()
+
+      // 隧道失败降级时后台重试：dsh 启动时网络未就绪会永久降级为 none，
+      // 这里每 60s 重试一次，成功就替换地址并刷新配对码，避免必须重启 dsh。
+      if (tunnel.provider === 'none' && cfg.transport !== 'none') {
+        let retrying = false
+        let attempts = 0
+        const MAX_ATTEMPTS = 20 // 最多约 20 分钟
+        const tunnelRetry = setInterval(async () => {
+          if (retrying || attempts >= MAX_ATTEMPTS) return
+          retrying = true
+          attempts++
+          try {
+            log(`[tunnel] 后台重试第 ${attempts}/${MAX_ATTEMPTS} 次…`)
+            const t = await startTunnel({
+              port: cfg.port,
+              provider: cfg.transport,
+              binDir: cfg.binDir,
+              publicUrl: cfg.publicUrl,
+              log,
+            })
+            if (t && t.provider !== 'none') {
+              tunnel = t
+              state.publicUrl = t.publicUrl
+              state.provider = t.provider
+              state.note = t.note
+              const p = gateway.createPair()
+              state.pairCode = p.code
+              state.pairExpiresAt = p.expiresAt
+              state.pairUrl = pairingUrl(t.publicUrl, p.code, device.publicKey, cfg.pagesUrl)
+              publishPair(state)
+              log(`[tunnel] 重试成功！方案=${t.provider} 地址=${t.publicUrl}`)
+              log(`[pair] 已按新地址刷新配对码=${p.code}`)
+              clearInterval(tunnelRetry)
+            }
+          } catch (e) {
+            log(`[tunnel] 重试异常: ${e?.message || e}`)
+          } finally {
+            retrying = false
+          }
+        }, 60000)
+        tunnelRetry.unref?.()
+      }
 
       // 面板路由（供 dsh Web UI 或本地查看状态）
       try {

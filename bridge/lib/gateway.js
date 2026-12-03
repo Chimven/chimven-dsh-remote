@@ -30,7 +30,7 @@ function readPage() {
   return null
 }
 
-export function createGateway({ config, device, invoke, log = () => {}, onPaired = () => {} }) {
+export function createGateway({ config, device, invoke, log = () => {}, onPaired = () => {}, onPairCode = () => {} }) {
   const httpServer = createServer()
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 })
 
@@ -59,6 +59,15 @@ export function createGateway({ config, device, invoke, log = () => {}, onPaired
 
     if (url.pathname === '/api/health') {
       json(res, 200, { ok: true, service: 'dsh-remote-bridge', clients: clients.size })
+      return
+    }
+
+    // 获取当前有效配对码：过期则当场换新。手机页面打开时先调这个，
+    // 不再依赖 URL 里可能已过期的码，网关活着就永远能配对。
+    if (url.pathname === '/api/pair/code' && req.method === 'GET') {
+      const p = createPair()
+      try { onPairCode?.(p.code) } catch { /* ignore */ }
+      json(res, 200, { ok: true, code: p.code, expiresAt: p.expiresAt })
       return
     }
 
