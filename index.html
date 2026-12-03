@@ -716,7 +716,13 @@ async function initFromUrl(){
     }catch{localStorage.removeItem(LS+'session')}
   }
 }
-function fillCode(code){const ins=$('codeInputs').querySelectorAll('input');for(let i=0;i<6;i++)ins[i].value=(code[i]||'')}
+function fillCode(code){
+  const ins=$('codeInputs').querySelectorAll('input')
+  for(let i=0;i<6;i++)ins[i].value=(code[i]||'')
+  // 填充后聚焦到最后一个有值的格子，方便用户直接改其中一位
+  const last=Math.min(String(code||'').length,5)
+  try{ins[last].focus();ins[last].select()}catch{}
+}
 function readCode(){return [...$('codeInputs').querySelectorAll('input')].map(i=>i.value).join('')}
 async function doPair(){
   $('pairErr').textContent=''
@@ -783,20 +789,60 @@ async function newConversation(){
   try{const r=await safeRequest('session.new',{});S.activeSessionId=r.sessionId;S.messages=[];S.streamFrames.clear();renderMessages();renderHeader();toast('已新建对话');await refreshAll()}
   catch{}
 }
-// 配对码输入框
+// 配对码输入框：支持点击任意格输入、自动跳下一空格、退格回删、方向键、整段粘贴
 const codeIns=$('codeInputs').querySelectorAll('input')
+function focusNext(from){
+  // 从当前位置往后找第一个空格；都满了就停在最后一格
+  for(let k=from+1;k<codeIns.length;k++) if(!codeIns[k].value){codeIns[k].focus();codeIns[k].select();return}
+  codeIns[codeIns.length-1].focus();codeIns[codeIns.length-1].select()
+}
+function focusPrev(from){
+  if(from>0){codeIns[from-1].focus();codeIns[from-1].select()}
+}
 codeIns.forEach((inp,i)=>{
+  // 聚焦时选中，输入直接覆盖，不必先手动清空
+  inp.addEventListener('focus',()=>inp.select())
+  inp.addEventListener('click',()=>inp.select())
+
   inp.addEventListener('input',()=>{
-    inp.value=inp.value.replace(/\D/g,'').slice(-1)
-    if(inp.value&&i<5)codeIns[i+1].focus()
+    // 可能一次输入多位（自动填充 / 输入法），全部提取
+    const digits=inp.value.replace(/\D/g,'')
+    if(!digits){inp.value='';return}
+    if(digits.length===1){
+      inp.value=digits
+      focusNext(i)          // 跳到下一个空格，而不是固定 i+1
+    }else{
+      // 多位数：从当前格开始依次填入
+      for(let k=0;k<digits.length&&i+k<codeIns.length;k++) codeIns[i+k].value=digits[k]
+      focusNext(Math.min(i+digits.length-1,codeIns.length-1))
+    }
   })
+
   inp.addEventListener('keydown',e=>{
-    if(e.key==='Backspace'&&!inp.value&&i>0)codeIns[i-1].focus()
-    if(e.key==='Enter')doPair()
+    if(e.key==='Backspace'){
+      e.preventDefault()
+      if(inp.value){inp.value=''}       // 当前有值先清空
+      else if(i>0){focusPrev(i);codeIns[i-1].value=''}  // 空则退一格并删
+      return
+    }
+    if(e.key==='Delete'){e.preventDefault();inp.value='';return}
+    if(e.key==='ArrowLeft'){e.preventDefault();focusPrev(i);return}
+    if(e.key==='ArrowRight'){e.preventDefault();if(i<5)focusNext(i);return}
+    if(e.key==='Enter'){e.preventDefault();doPair();return}
+    // 只允许数字、退格、删除、方向键、Tab、Enter
+    if(!/^\d$/.test(e.key)&&!['Tab','Control','Meta','Alt','Shift'].includes(e.key)&&!e.ctrlKey&&!e.metaKey){
+      e.preventDefault()
+    }
   })
+
   inp.addEventListener('paste',e=>{
-    const t=(e.clipboardData||'text').getData('text').replace(/\D/g,'').slice(0,6)
-    if(t){e.preventDefault();for(let j=0;j<t.length&&j<6;j++)codeIns[j].value=t[j];codeIns[Math.min(t.length,5)].focus()}
+    const t=(e.clipboardData||window.clipboardData).getData('text').replace(/\D/g,'').slice(0,6)
+    if(!t)return
+    e.preventDefault()
+    // 从第一格开始填充（粘贴完整码时符合直觉）
+    const start=t.length===6?0:i
+    for(let k=0;k<t.length&&start+k<codeIns.length;k++) codeIns[start+k].value=t[k]
+    focusNext(Math.min(start+t.length-1,codeIns.length-1))
   })
 })
 
