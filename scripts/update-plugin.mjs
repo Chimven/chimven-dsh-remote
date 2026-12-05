@@ -68,6 +68,7 @@ if (existsSync(modDir)) {
   const st = lstatSync(modDir)
   log(st.isSymbolicLink() ? '⚠ 安装成了符号链接' : '✅ 已装为真实副本')
   log('含页面:', existsSync(join(modDir, 'public', 'index.html')))
+  log('含客户端面板:', existsSync(join(modDir, 'client', 'index.js')))
 }
 
 // 3) 确保 bundles 里有它（pnpm 不会动这个字段）

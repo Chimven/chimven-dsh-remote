@@ -53,11 +53,11 @@ async function main() {
           copyFileSync(appHtml, join(srcDir, 'public', 'index.html'))
         }
       } catch { /* ignore */ }
-      for (const item of ['index.js', 'package.json', 'cordis.patch.yml', 'lib', 'public']) {
+      for (const item of ['index.js', 'package.json', 'cordis.patch.yml', 'icon.svg', 'client', 'lib', 'public']) {
         const s = join(srcDir, item)
         const d = join(targetDir, item)
         if (!existsSync(s)) continue
-        if (item === 'lib') copyDir(s, d)
+        if (item === 'lib' || item === 'client' || item === 'public') copyDir(s, d)
         else copyFileSync(s, d)
       }
       log(`已安装到 ${targetDir}`)

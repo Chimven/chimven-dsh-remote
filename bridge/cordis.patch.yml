@@ -1,9 +1,9 @@
 # dsh-remote-bridge bundle layer
-# name 用相对路径：DSH 会把相对 name 锚定到本 patch 文件所在目录，
-# 这样无论安装目录叫什么都能加载本 bundle 的 index.js。
+# name 用包名（不是相对路径）：dsh 需按包名匹配 client 模块，
+# 否则左侧栏面板的 client bundle 不会被激活。
 - insert:
     - id: dsh-remote-bridge
-      name: './index.js'
+      name: dsh-remote-bridge
       config:
         enabled: true
         port: 37891

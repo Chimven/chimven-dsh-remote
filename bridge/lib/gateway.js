@@ -3,12 +3,20 @@
 // WS:   /ws — 每条消息都是 E2E 信封 {v,iv,ct,tag}，网关解密后路由到白名单方法
 
 import { createServer } from 'node:http'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
 import { WebSocketServer } from 'ws'
 import { randomBytes } from 'node:crypto'
 import { generatePairCode, deriveSessionKey, seal, open, safeEqual, hashPrefix } from './crypto.js'
+
+// 供左侧栏面板读取的实时状态文件（隧道守护进程写入）
+const STORE_DIR = join(homedir(), '.dsh', 'remote-bridge')
+
+function readJsonSafe(path) {
+  try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null }
+}
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 // 候选页面路径（按优先级）：
@@ -20,14 +28,25 @@ const PAGE_CANDIDATES = [
   resolve(HERE, '../../../app/index.html'),
 ]
 let pageCache = null
+let pageCacheMtime = 0
 function readPage() {
-  if (pageCache) return pageCache
+  // 按文件修改时间自动失效：改完页面无需重启 dsh
+  let src = null
   for (const p of PAGE_CANDIDATES) {
     try {
-      if (existsSync(p)) { pageCache = readFileSync(p, 'utf8'); return pageCache }
+      if (existsSync(p)) { src = p; break }
     } catch { /* ignore */ }
   }
-  return null
+  if (!src) return null
+  try {
+    const mtime = statSync(src).mtimeMs
+    if (pageCache && mtime === pageCacheMtime) return pageCache
+    pageCache = readFileSync(src, 'utf8')
+    pageCacheMtime = mtime
+    return pageCache
+  } catch {
+    return pageCache
+  }
 }
 
 export function createGateway({ config, device, invoke, log = () => {}, onPaired = () => {}, onPairCode = () => {} }) {
@@ -68,6 +87,49 @@ export function createGateway({ config, device, invoke, log = () => {}, onPaired
       const p = createPair()
       try { onPairCode?.(p.code) } catch { /* ignore */ }
       json(res, 200, { ok: true, code: p.code, expiresAt: p.expiresAt })
+      return
+    }
+
+    // 左侧栏面板用：一次性返回配对码、二维码、公网地址、连接状态。
+    // 每次调用生成新码（面板显示的就是当前有效码，刷新即换）。
+    if (url.pathname === '/api/status' && req.method === 'GET') {
+      const p = createPair()
+      try { onPairCode?.(p.code) } catch { /* ignore */ }
+      const tunnel = readJsonSafe(join(STORE_DIR, 'tunnel.json'))
+      let publicUrl = tunnel?.publicUrl || null
+      let host, scheme
+      try {
+        const u = new URL(publicUrl || `http://127.0.0.1:${config.port}`)
+        host = u.host
+        scheme = u.protocol === 'https:' ? 'https' : 'http'
+      } catch {
+        // tunnel.json 里的地址损坏时回退本机，绝不让异常冒泡拖垮网关
+        host = `127.0.0.1:${config.port}`
+        scheme = 'http'
+        publicUrl = `http://${host}`
+      }
+      const key = device?.publicKey || ''
+      const link = `${scheme}://${host}/?h=${encodeURIComponent(host)}&k=${key}&v=2`
+
+      let qr = null
+      try {
+        const QRCode = (await import('qrcode')).default
+        qr = await QRCode.toDataURL(link, {
+          margin: 1, width: 260, errorCorrectionLevel: 'M',
+          color: { dark: '#211F1C', light: '#FFFFFF' },
+        })
+      } catch { /* QR 生成失败不影响其他数据 */ }
+
+      json(res, 200, {
+        ok: true,
+        code: p.code,
+        expiresAt: p.expiresAt,
+        publicUrl,
+        link,
+        qr,
+        clients: clients.size,
+        tunnelOk: !!tunnel?.publicUrl,
+      })
       return
     }
 
@@ -188,10 +250,9 @@ export function createGateway({ config, device, invoke, log = () => {}, onPaired
 
   /** 生成新的配对码，返回二维码所需信息 */
   function createPair() {
-    // 清理过期
+    // 只清理过期码，不 clear 未过期的：面板轮询和手机取码会各自生成码，
+    // 若 clear 会让对方刚拿到的码立即失效。每个码仍是一次性且有 TTL。
     for (const [k, v] of pendingPairs) if (v.expiresAt < Date.now()) pendingPairs.delete(k)
-    // 单实例同时只保留一个有效码
-    pendingPairs.clear()
     const code = generatePairCode()
     pendingPairs.set(code, { expiresAt: Date.now() + config.pairCodeTtlMs, tries: 0 })
     return { code, expiresAt: Date.now() + config.pairCodeTtlMs }

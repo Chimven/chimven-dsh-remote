@@ -88,8 +88,8 @@ button{cursor:pointer;border:none;background:none;padding:0}
 .pair-hint{margin-top:44px;font-family:var(--serif);font-size:14px;color:var(--text-soft);line-height:1.9;max-width:300px;letter-spacing:.02em}
 
 /* 扫码弹层 */
-.scan-sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .24s}
-.scan-sheet.show{opacity:1;pointer-events:auto}
+.scan-sheet{position:fixed;inset:0;z-index:60;display:none;align-items:flex-end;justify-content:center}
+.scan-sheet.show{display:flex}
 .scan-bd{position:absolute;inset:0;background:rgba(30,28,26,.55);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
 .scan-panel{position:relative;width:100%;max-width:480px;background:var(--glass-bg);backdrop-filter:blur(26px) saturate(170%);-webkit-backdrop-filter:blur(26px) saturate(170%);border:1px solid var(--glass-brd);border-radius:24px 24px 0 0;padding:20px 20px calc(var(--safe-b) + 24px);transform:translateY(16px);transition:transform .3s cubic-bezier(.32,.72,0,1)}
 .scan-sheet.show .scan-panel{transform:none}
@@ -323,7 +323,7 @@ button{cursor:pointer;border:none;background:none;padding:0}
           <input type="tel" inputmode="numeric" maxlength="1" autocomplete="off">
         </div>
         <button class="btn" id="btnPair">连接</button>
-        <button class="btn-scan" id="btnScan" aria-label="扫描二维码">
+        <button class="btn-scan" id="btnScan" aria-label="扫描二维码" onclick="window.__dshScan&&window.__dshScan()">
           <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 7h.01M7 12h.01M7 17h.01M12 7h.01M17 7h.01M12 17h.01M17 17h.01M12 12h.01M17 12h.01"/></svg>
           扫描二维码
         </button>
@@ -696,18 +696,25 @@ function renderModels(){
 async function initFromUrl(){
   const q=new URLSearchParams(location.search)
   const host=q.get('h'), code=q.get('p'), key=q.get('k')
-  if(host&&code&&key){S.host=host;S.publicKey=key;fillCode(code);$('pairErr').textContent='已读取二维码信息，请输入配对码确认'}
-  // 主动向网关取当前有效码：URL 里的码可能已过期（网关活着就能拿到新码）
+  // 只要求 h+k：二维码刻意不含配对码（码会过期），配对码一律走 /api/pair/code 实时获取
+  if(host&&key){S.host=host;S.publicKey=key}
+  else if(host&&code){S.host=host}  // 兼容旧二维码
+  if(code) fillCode(code)
+  // 主动向网关取当前有效码
   if(S.host){
     try{
-      const proto=location.protocol==='https:'?'https:':'http:'
+      const proto=S.host.startsWith('127.0.0.1')||S.host.startsWith('localhost')?'http:':'https:'
       const r=await fetch(`${proto}//${S.host}/api/pair/code`,{cache:'no-store'})
       const o=await r.json()
       if(o.ok&&o.code){fillCode(o.code);$('pairErr').textContent='已获取最新配对码，请点连接确认'}
-    }catch{/* 网关不支持该接口时沿用 URL 里的码 */}
+      else if(!code) $('pairErr').textContent='无法自动取码，请确认电脑端 dsh 正在运行'
+    }catch{
+      if(!code) $('pairErr').textContent='无法连接电脑网关，请确认 dsh 正在运行'
+    }
   }
   const saved=localStorage.getItem(LS+'session')
-  if(saved&&!code){
+  // 二维码带 host 时优先走新配对流程，不用旧会话自动登录（否则会连到过期的旧隧道地址）
+  if(saved&&!host&&!code){
     try{
       const o=JSON.parse(saved)
       S.clientId=o.clientId;S.privJwk=o.privJwk;S.host=o.host;S.serverPub=o.serverPub
@@ -719,9 +726,7 @@ async function initFromUrl(){
 function fillCode(code){
   const ins=$('codeInputs').querySelectorAll('input')
   for(let i=0;i<6;i++)ins[i].value=(code[i]||'')
-  // 填充后聚焦到最后一个有值的格子，方便用户直接改其中一位
-  const last=Math.min(String(code||'').length,5)
-  try{ins[last].focus();ins[last].select()}catch{}
+  // 不强制聚焦：让用户自由点击任意格修改
 }
 function readCode(){return [...$('codeInputs').querySelectorAll('input')].map(i=>i.value).join('')}
 async function doPair(){
@@ -791,14 +796,13 @@ async function newConversation(){
 }
 // 配对码输入框：支持点击任意格输入、自动跳下一空格、退格回删、方向键、整段粘贴
 const codeIns=$('codeInputs').querySelectorAll('input')
-function focusNext(from){
-  // 从当前位置往后找第一个空格；都满了就停在最后一格
-  for(let k=from+1;k<codeIns.length;k++) if(!codeIns[k].value){codeIns[k].focus();codeIns[k].select();return}
-  codeIns[codeIns.length-1].focus();codeIns[codeIns.length-1].select()
+// 固定跳到紧接着的下一格（不管是否有值，聚焦时会自动选中覆盖）
+function goTo(i){
+  if(i<0||i>=codeIns.length)return
+  codeIns[i].focus();codeIns[i].select()
 }
-function focusPrev(from){
-  if(from>0){codeIns[from-1].focus();codeIns[from-1].select()}
-}
+function focusNext(from){goTo(from+1)}
+function focusPrev(from){goTo(from-1)}
 codeIns.forEach((inp,i)=>{
   // 聚焦时选中，输入直接覆盖，不必先手动清空
   inp.addEventListener('focus',()=>inp.select())
@@ -842,7 +846,9 @@ codeIns.forEach((inp,i)=>{
     // 从第一格开始填充（粘贴完整码时符合直觉）
     const start=t.length===6?0:i
     for(let k=0;k<t.length&&start+k<codeIns.length;k++) codeIns[start+k].value=t[k]
-    focusNext(Math.min(start+t.length-1,codeIns.length-1))
+    // 跳到粘贴内容之后的下一格；粘满 6 位则留在最后一格
+    const end=Math.min(start+t.length-1,codeIns.length-1)
+    if(end<codeIns.length-1) goTo(end+1)
   })
 })
 
@@ -867,61 +873,107 @@ setGreeting()
 initFromUrl()
 
 /* ============ 摄像头扫码（按需加载 jsQR） ============ */
-let scanStream=null, scanRaf=0, scanLoading=false
+let scanStream=null, scanRaf=0, scanLoading=false, scanCtx=null, scanDone=false
 const scanSheet=$('scanSheet'), scanVideo=$('scanVideo'), scanCanvas=$('scanCanvas'), scanTip=$('scanTip')
+
+// 从网关获取当前有效配对码（扫码/URL 都复用）——二维码本身不含码
+async function fetchPairCode(host){
+  const proto=location.protocol==='https:'?'https:':'http:'
+  const r=await fetch(`${proto}//${host}/api/pair/code`,{cache:'no-store'})
+  const o=await r.json()
+  if(o.ok&&o.code) fillCode(o.code)
+  return o.ok&&o.code
+}
 
 function stopScan(){
   cancelAnimationFrame(scanRaf)
+  scanDone=true
   try{scanStream?.getTracks().forEach(t=>t.stop())}catch{}
   scanStream=null
+  scanVideo.srcObject=null
   scanSheet.classList.remove('show')
+}
+
+function loadJsQR(){
+  if(typeof window.jsQR==='function') return true
+  // CSP 禁止 new Function（script-src 无 unsafe-eval），改用注入 <script> 元素执行内联脚本。
+  // jsQR 是 UMD，执行后挂到 window.jsQR。
+  const src=$('jsqrSrc')?.textContent||''
+  if(!src) return false
+  try{
+    const s=document.createElement('script')
+    s.textContent=src
+    document.head.appendChild(s)
+    s.remove()
+  }catch(e){console.error('jsQR inject failed',e)}
+  return typeof window.jsQR==='function'
 }
 
 async function openScan(){
   if(scanLoading) return
   scanLoading=true
+  scanDone=false
   scanTip.textContent='正在启动摄像头…'
   try{
-    // 首次点击时才执行 jsQR（128KB 不阻塞首屏）
-    if(!window.jsQR){
-      const src=$('jsqrSrc')?.textContent||''
-      if(!src) throw new Error('扫码组件缺失')
-      new Function(src)()
-    }
-    if(!navigator.mediaDevices?.getUserMedia) throw new Error('当前浏览器不支持摄像头')
-    scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:1280}},audio:false})
-    scanVideo.srcObject=scanStream
-    await scanVideo.play()
+    if(!loadJsQR()) throw new Error('扫码组件加载失败')
+    if(!navigator.mediaDevices?.getUserMedia) throw new Error('当前浏览器不支持摄像头，或页面非 HTTPS')
+
+    // 先请求摄像头（必须在用户手势内发起）
+    const stream=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:1280}},audio:false,
+    })
+    scanStream=stream
+    scanVideo.srcObject=stream
     scanSheet.classList.add('show')
+
+    // iOS 上 play() 可能抛错或卡顿：不阻断，等元数据就绪即可取帧
+    try{ await scanVideo.play() }catch(e){ /* 由 loadedmetadata 兜底 */ }
+    if(scanVideo.readyState<2){
+      await new Promise((res)=>{
+        const t=setTimeout(res,3000)
+        scanVideo.addEventListener('loadedmetadata',()=>{clearTimeout(t);res()},{once:true})
+      })
+    }
     scanTip.textContent='将二维码放入框内，自动识别'
+    scanCtx=scanCanvas.getContext('2d',{willReadFrequently:true})
     scanLoop()
   }catch(e){
-    scanTip.textContent='无法启动摄像头：'+(e.message||e)+'（需 HTTPS 与摄像头权限）'
+    const msg=(e&&e.name==='NotAllowedError')?'摄像头权限被拒绝，请在浏览器设置里允许'
+      :(e&&e.name==='NotFoundError')?'未找到摄像头'
+      :(e&&e.name==='NotReadableError')?'摄像头被其他应用占用'
+      :('无法启动摄像头：'+(e.message||e))
+    const full=msg+'（需 HTTPS 与摄像头权限）'
+    scanTip.textContent=full
+    $('pairErr').textContent=full   // 显示在配对页，即使弹层没打开也能看到
   }finally{
     scanLoading=false
   }
 }
 
 function scanLoop(){
-  if(!scanSheet.classList.contains('show')) return
-  if(scanVideo.readyState>=2){
-    const w=scanCanvas.width=scanVideo.videoWidth||640
-    const h=scanCanvas.height=scanVideo.videoHeight||640
-    const ctx=scanCanvas.getContext('2d',{willReadFrequently:true})
-    ctx.drawImage(scanVideo,0,0,w,h)
-    const img=ctx.getImageData(0,0,w,h)
-    const code=window.jsQR?.(img.data,w,h)
-    if(code?.data){
-      handleScanResult(code.data)
-      return
+  if(scanDone||!scanSheet.classList.contains('show')) return
+  try{
+    if(scanVideo.readyState>=2 && scanVideo.videoWidth){
+      // 降采样到最大边 480px：手机上解码快很多，识别率反而更稳
+      const vw=scanVideo.videoWidth, vh=scanVideo.videoHeight
+      const scale=Math.min(1,480/Math.max(vw,vh))
+      const w=scanCanvas.width=Math.max(1,Math.round(vw*scale))
+      const h=scanCanvas.height=Math.max(1,Math.round(vh*scale))
+      scanCtx.drawImage(scanVideo,0,0,w,h)
+      const img=scanCtx.getImageData(0,0,w,h)
+      const code=window.jsQR(img.data,w,h)
+      if(code?.data){ handleScanResult(code.data); return }
     }
-  }
+  }catch(e){ /* 单帧失败继续下一帧 */ }
   scanRaf=requestAnimationFrame(scanLoop)
 }
 
-function handleScanResult(text){
+async function handleScanResult(text){
   let u
-  try{u=new URL(text)}catch{scanTip.textContent='二维码内容不是有效链接';scanRaf=requestAnimationFrame(scanLoop);return}
+  try{u=new URL(text)}catch{
+    scanTip.textContent='二维码内容不是有效链接';
+    scanRaf=requestAnimationFrame(scanLoop);return
+  }
   const h=u.searchParams.get('h')||u.host
   const k=u.searchParams.get('k')
   const p=u.searchParams.get('p')
@@ -930,10 +982,23 @@ function handleScanResult(text){
   if(k) S.publicKey=k
   if(p) fillCode(p)
   stopScan()
-  $('pairErr').textContent='已读取二维码信息，请点连接确认'
-  toast('已识别，请确认配对')
+
+  // 关键：二维码不含配对码，扫完必须主动向网关取当前有效码
+  scanTip.textContent='已识别，正在获取配对码…'
+  let got=false
+  try{ got=await fetchPairCode(h) }catch{}
+  if(got){
+    $('pairErr').textContent='已获取最新配对码，请点连接确认'
+    toast('已识别，请点连接')
+  }else{
+    if(p) $('pairErr').textContent='已读取二维码信息，请点连接确认'
+    else $('pairErr').textContent='已识别，但无法自动取码，请确认电脑端网关运行'
+    toast('已识别')
+  }
 }
 
+// 双保险：module 绑定 + 全局钩子（inline onclick 兜底，防止模块未执行完时点不动）
+window.__dshScan=openScan
 $('btnScan').onclick=openScan
 $('btnScanClose').onclick=stopScan
 $('scanBd').onclick=stopScan

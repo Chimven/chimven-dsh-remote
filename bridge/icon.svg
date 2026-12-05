@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" width="200" height="120" fill="none">
+  <!-- 矩形画布，图形居中留边；A 半圆保证弧线切线连续 -->
+  <g transform="translate(16,20)" stroke="#808080" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- 左上环：中心 y=28 -->
+    <path d="M 36 6 H 84 A 22 22 0 0 1 84 50 H 36 A 22 22 0 0 1 36 6 Z"/>
+    <!-- 右下环：中心 y=52，再靠近一点 -->
+    <path d="M 84 30 H 132 A 22 22 0 0 1 132 74 H 84 A 22 22 0 0 1 84 30 Z"/>
+  </g>
+</svg>

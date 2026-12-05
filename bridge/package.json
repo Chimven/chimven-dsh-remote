@@ -4,17 +4,21 @@
   "description": "End-to-end encrypted remote control for DeepSeek Harness (dsh) from any phone browser. 从手机浏览器端到端加密远程控制本机 dsh。",
   "type": "module",
   "main": "./index.js",
+  "icon": "./icon.svg",
   "license": "MIT",
   "bin": {
     "dsh-remote-bridge": "bin/install.mjs"
   },
   "exports": {
     ".": "./index.js",
+    "./client": "./client/index.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "icon.svg",
+    "client",
     "lib",
     "bin",
     "public",
@@ -24,6 +28,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ],
+      "platform": "web"
     }
   },
   "peerDependencies": {
@@ -33,6 +44,7 @@
   },
   "dependencies": {
     "fzstd": "^0.1.1",
+    "qrcode": "^1.5.4",
     "ws": "^8.18.0"
   },
   "engines": {

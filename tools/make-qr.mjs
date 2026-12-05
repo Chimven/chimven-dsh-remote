@@ -12,13 +12,26 @@ import { createRequire } from 'node:module'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, '..')
 const require = createRequire(import.meta.url)
-const QRCode = require('C:/Users/Chimven/.dsh/profiles/desktop/node_modules/qrcode/lib/index.js')
+// 依次尝试：项目依赖 → dsh profile 的 node_modules。换机器也能找到。
+function loadQRCode() {
+  const candidates = [
+    join(ROOT, 'bridge', 'node_modules', 'qrcode', 'lib', 'index.js'),
+    join(homedir(), '.dsh', 'profiles', 'desktop', 'node_modules', 'qrcode', 'lib', 'index.js'),
+  ]
+  for (const p of candidates) {
+    try { return require(p) } catch { /* 继续找 */ }
+  }
+  throw new Error('找不到 qrcode 库。请在 bridge/ 下执行 npm install qrcode')
+}
+const QRCode = loadQRCode()
 
-const DS = 'C:/Users/Chimven/.dsh/remote-bridge'
+// DSH_HOME 可覆盖；默认 ~/.dsh，跨 Windows/macOS/Linux
+const DS = join(process.env.DSH_HOME || homedir(), '.dsh', 'remote-bridge')
 const tunnelPath = join(DS, 'tunnel.json')
 const pairPath = join(DS, 'pair.json')
 
