@@ -7,6 +7,7 @@
 
 > 配套文章：[远程控制你的 DeepSeek Harness](https://chimven.github.io/post.html?slug=dsh-remote-control) —— 安装、配对、配置、排障完整教程。
 > 在线手机页：[https://chimven.github.io/chimven-dsh-remote/](https://chimven.github.io/chimven-dsh-remote/) （GitHub Pages 托管，固定不变）
+> [English README](README.md) — the English version of this document.
 
 ## 为什么做这个
 
@@ -180,7 +181,7 @@ node -e "const fs=require('fs'),p=process.env.USERPROFILE+'/.dsh/profiles/deskto
 - **零明文上云**：ECDH 协商的会话密钥只存在两端内存/本地，隧道和网关只转发密文信封
 - **公钥校验**：二维码里包含 PC 公钥，手机配对时可比对，防中间人替换
 - **配对码防护**：6 位、5 分钟过期、一次性、单实例同时只有一个有效码
-- **方法白名单**：桥接只暴露 12 个白名单方法，任何 shell/pty/文件系统操作直接拒绝
+- **方法白名单**：桥接只暴露 11 个白名单方法（status + session/workspace/model 共 10 个具体方法），任何 shell/pty/文件系统操作直接拒绝
 - **本机回环**：网关只监听 `127.0.0.1`，公网可达完全依赖出站隧道，PC 无公网入站
 - **路径脱敏**：工作区只回末级目录名，不泄露 PC 完整路径
 

@@ -56,6 +56,6 @@
     "dsh-plugin",
     "remote",
     "e2e",
-    "x25519"
+    "p-256"
   ]
 }

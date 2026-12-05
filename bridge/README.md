@@ -98,7 +98,7 @@ node bin/uninstall.mjs               # 卸载
 
 - **端到端加密**：ECDH P-256 + HKDF-SHA256 + AES-256-GCM，密钥不上网；隧道与网关都解不开内容。
 - **配对防护**：6 位码、5 分钟过期、一次性、用后自动换新；二维码内含电脑公钥，手机可比对防中间人。
-- **方法白名单**：只暴露 12 个方法（会话列表/历史/新建/归档/发送/取消、工作区列表/切换、模型列表/选择、状态）。**没有** shell、PTY、任意文件读写。
+- **方法白名单**：只暴露 11 个方法（status、会话列表/历史/新建/归档/发送/取消、工作区列表/切换、模型列表/选择）。**没有** shell、PTY、任意文件读写。
 - **只监听回环**：网关绑 `127.0.0.1`，公网可达完全依赖出站隧道，电脑本身不开放入站端口。
 - **路径脱敏**：工作区只回末级目录名，不泄露完整路径。
 - **不落盘对话**：手机端只在 localStorage 存密钥与会话 id，正文每次从电脑拉取。
@@ -150,7 +150,7 @@ dsh-remote-bridge/
 │   ├── crypto.js         # ECDH P-256 + HKDF + AES-GCM 信封
 │   ├── gateway.js        # HTTP/WS 网关、配对、密文路由、页面托管
 │   ├── tunnel.js         # 可插拔隧道（localhost.run/cloudflare/ngrok/custom）
-│   ├── methods.js        # 12 个白名单方法（唯一触达 dsh 内部的层）
+│   ├── methods.js        # 11 个白名单方法（唯一触达 dsh 内部的层）
 │   ├── stream.js         # dsh 流式事件 → 手机帧
 │   ├── history.js        # 历史三级回退（快照 → readSurface → fzstd）
 │   ├── services.js       # dsh 内部服务惰性门面

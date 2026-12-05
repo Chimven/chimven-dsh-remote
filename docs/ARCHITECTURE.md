@@ -47,7 +47,7 @@
 | 传输 | `tunnel.js` | 多方案隧道，自动降级，返回 publicUrl |
 | 通信 | `gateway.js` | HTTP 配对 + WS 密文路由 + 心跳 |
 | 安全 | `crypto.js` | ECDH/HKDF/AES-GCM 信封，配对码生成 |
-| 能力 | `methods.js` | 12 个白名单方法，唯一触达 dsh 内部 |
+| 能力 | `methods.js` | 11 个白名单方法，唯一触达 dsh 内部 |
 | 流式 | `stream.js` | dsh 事件 → 手机帧 |
 | 历史 | `history.js` | 三级回退读取 + 系统消息过滤 |
 | 适配 | `services.js` / `policy.js` / `store.js` | 服务门面 / 校验 / 持久化 |

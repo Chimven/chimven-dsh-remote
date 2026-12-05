@@ -21,7 +21,7 @@
 
 ## 权限边界
 
-- **方法白名单**：`methods.js` 只实现 12 个方法（status / session.* / workspace.* / model.* / pair.create）。没有 shell、pty、文件系统、环境变量读取接口。
+- **方法白名单**：`methods.js` 只实现 11 个方法（status + session.list/history/new/archive/prompt/cancel + workspace.list/switch + model.list/select）。没有 shell、pty、文件系统、环境变量读取接口。
 - **命令执行默认关闭**：`canExecuteCommands:false`，与 dsh-im 插件的 `defaultCanExecuteCommands:false` 策略一致。
 - **输入校验**：sessionId / workspaceId 走正则白名单；prompt 体积上限 256KB；历史条数上限 300。
 - **路径脱敏**：工作区只回末级目录名，不泄露 PC 完整路径；日志中 token/配对码只记 SHA-256 前 8 位。
