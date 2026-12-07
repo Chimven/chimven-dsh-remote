@@ -36,7 +36,7 @@ const tunnelPath = join(DS, 'tunnel.json')
 const pairPath = join(DS, 'pair.json')
 
 if (!existsSync(tunnelPath)) {
-  console.error('找不到 tunnel.json —— 请先启动隧道守护进程：node tools/tunnel-daemon.mjs')
+  console.error('找不到 tunnel.json —— 请先启动 dsh（插件会自动建隧道），或在面板点「开启隧道」')
   process.exit(1)
 }
 

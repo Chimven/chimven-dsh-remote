@@ -49,11 +49,11 @@ function readPage() {
   }
 }
 
-export function createGateway({ config, device, invoke, log = () => {}, onPaired = () => {}, onPairCode = () => {} }) {
+export function createGateway({ config, device, invoke, log = () => {}, onPaired = () => {}, onPairCode = () => {}, tunnelController = null }) {
   const httpServer = createServer()
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 })
 
-  // 配对码表：code -> { publicKey, expiresAt, tries }
+  // 配对码表：code -> { expiresAt }（一次性，配对成功即删）
   const pendingPairs = new Map()
   // 已配对的客户端：clientId -> { sessionKey, ws, lastSeen }
   const clients = new Map()
@@ -84,17 +84,17 @@ export function createGateway({ config, device, invoke, log = () => {}, onPaired
     // 获取当前有效配对码：过期则当场换新。手机页面打开时先调这个，
     // 不再依赖 URL 里可能已过期的码，网关活着就永远能配对。
     if (url.pathname === '/api/pair/code' && req.method === 'GET') {
-      const p = createPair()
-      try { onPairCode?.(p.code) } catch { /* ignore */ }
+      const p = getCurrentPair()
       json(res, 200, { ok: true, code: p.code, expiresAt: p.expiresAt })
       return
     }
 
-    // 左侧栏面板用：一次性返回配对码、二维码、公网地址、连接状态。
-    // 每次调用生成新码（面板显示的就是当前有效码，刷新即换）。
+    // 左侧栏面板用：返回配对码、二维码、公网地址、连接状态。
+    // 与 /api/pair/code 共享同一个码，轮询不会换码。
+    // ?refresh=1 显式换码（兼容旧版网关：旧版忽略参数、本来就每次换码）
     if (url.pathname === '/api/status' && req.method === 'GET') {
-      const p = createPair()
-      try { onPairCode?.(p.code) } catch { /* ignore */ }
+      const wantRefresh = url.searchParams && url.searchParams.get('refresh') === '1'
+      const p = wantRefresh ? createPair() : getCurrentPair()
       const tunnel = readJsonSafe(join(STORE_DIR, 'tunnel.json'))
       let publicUrl = tunnel?.publicUrl || null
       let host, scheme
@@ -128,8 +128,35 @@ export function createGateway({ config, device, invoke, log = () => {}, onPaired
         link,
         qr,
         clients: clients.size,
-        tunnelOk: !!tunnel?.publicUrl,
+        tunnelOk: !!tunnel?.publicUrl && !publicUrl.includes('127.0.0.1'),
       })
+      return
+    }
+
+    // ---- 隧道开关（左侧栏控制面板）----
+    if (url.pathname === '/api/tunnel/status' && req.method === 'GET') {
+      try {
+        const st = tunnelController ? await tunnelController.status() : { enabled: false, reason: '控制器不可用' }
+        json(res, 200, { ok: true, ...st })
+      } catch (e) { json(res, 500, { ok: false, error: e.message }) }
+      return
+    }
+
+    if (url.pathname === '/api/tunnel/start' && req.method === 'POST') {
+      try {
+        if (!tunnelController) throw new Error('隧道控制器不可用')
+        const st = await tunnelController.start()
+        json(res, 200, { ok: true, ...st })
+      } catch (e) { json(res, 500, { ok: false, error: e.message }) }
+      return
+    }
+
+    if (url.pathname === '/api/tunnel/stop' && req.method === 'POST') {
+      try {
+        if (!tunnelController) throw new Error('隧道控制器不可用')
+        const st = await tunnelController.stop()
+        json(res, 200, { ok: true, ...st })
+      } catch (e) { json(res, 500, { ok: false, error: e.message }) }
       return
     }
 
@@ -248,14 +275,28 @@ export function createGateway({ config, device, invoke, log = () => {}, onPaired
     }, clientId)
   }
 
-  /** 生成新的配对码，返回二维码所需信息 */
+  // 当前"展示用"配对码：面板与手机共享同一个码，轮询不会换码。
+  // 只有过期或显式刷新时才生成新码。
+  let currentPair = null
+
+  /** 取当前有效配对码（过期才换）—— /api/status 和 /api/pair/code 共用 */
+  function getCurrentPair() {
+    if (currentPair && currentPair.expiresAt > Date.now()
+        && pendingPairs.has(currentPair.code)) return currentPair
+    const p = createPair()
+    try { onPairCode?.(p.code) } catch { /* ignore */ }
+    return p
+  }
+
+  /** 生成新的配对码并设为当前码（刷新按钮、配对成功后用） */
   function createPair() {
-    // 只清理过期码，不 clear 未过期的：面板轮询和手机取码会各自生成码，
-    // 若 clear 会让对方刚拿到的码立即失效。每个码仍是一次性且有 TTL。
+    // 清理过期码；保留未过期的（历史兼容），但展示/输入统一用 currentPair
     for (const [k, v] of pendingPairs) if (v.expiresAt < Date.now()) pendingPairs.delete(k)
     const code = generatePairCode()
-    pendingPairs.set(code, { expiresAt: Date.now() + config.pairCodeTtlMs, tries: 0 })
-    return { code, expiresAt: Date.now() + config.pairCodeTtlMs }
+    const expiresAt = Date.now() + config.pairCodeTtlMs
+    pendingPairs.set(code, { expiresAt })
+    currentPair = { code, expiresAt }
+    return currentPair
   }
 
   function start(port = config.port, host = config.host) {

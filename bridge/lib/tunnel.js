@@ -8,10 +8,18 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { existsSync } from 'node:fs'
+import { existsSync, appendFileSync } from 'node:fs'
 
 const DS_HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
 const BIN_DIR = join(DS_HOME, 'remote-bridge', 'bin')
+
+// 诊断日志：写文件（Electron 不输出插件 console）
+function diag(msg) {
+  try {
+    appendFileSync(join(DS_HOME, 'remote-bridge', 'tunnel-debug.log'),
+      `[${new Date().toISOString()}] ${msg}\n`, 'utf8')
+  } catch { /* ignore */ }
+}
 
 const URL_RE = /https:\/\/[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}(?::\d+)?/g
 
@@ -67,20 +75,47 @@ function findBin(binDir, name) {
   return existsSync(p) ? p : name // 退回 PATH 查找
 }
 
+/**
+ * 找 ssh 可执行文件。
+ * 关键：优先 Git 的 OpenSSH 10.x，而不是 Windows 自带的 9.5p2。
+ * 实测（2026-12-07）：Windows 自带 ssh 9.5 连上 localhost.run 后不返回 URL
+ * （只给 connection id），而 Git 的 10.3 能正常拿到 https 地址。
+ * dsh 从桌面启动时 PATH 也可能不含 ssh，所以一律用绝对路径。
+ */
+function findSsh() {
+  const candidates = process.platform === 'win32'
+    ? [
+        'C:\\Program Files\\Git\\usr\\bin\\ssh.exe',
+        'C:\\Program Files (x86)\\Git\\usr\\bin\\ssh.exe',
+        join(process.env.LOCALAPPDATA || '', 'Programs', 'Git', 'usr', 'bin', 'ssh.exe'),
+        join(homedir(), '.workbuddy', 'binaries', 'PortableGit', 'usr', 'bin', 'ssh.exe'),
+        join(process.env.WINDIR || 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe'), // 最后回退（9.5 可能不工作）
+      ]
+    : ['/usr/bin/ssh', '/bin/ssh']
+  for (const p of candidates) {
+    try { if (p && existsSync(p)) return p } catch { /* ignore */ }
+  }
+  return 'ssh' // 最后退回 PATH
+}
+
 /** SSH 反向隧道：localhost.run（无需注册），解析 ssh 输出的 https 地址 */
 function launchSshTunnel(port, log) {
   return new Promise((resolve) => {
     let done = false
     let child
-    const finish = (value) => { if (!done) { done = true; resolve(value) } }
+    let output = ''
+    const finish = (value) => { if (!done) { done = true; diag(`finish: ${value ? value.publicUrl || value.provider : 'null'}`); resolve(value) } }
+    const sshBin = findSsh()
+    diag(`launchSshTunnel port=${port} sshBin=${sshBin} cwd=${process.cwd()} PATH=${(process.env.PATH||'').slice(0,200)}`)
     const timer = setTimeout(() => {
-      log('[tunnel] localhost-run 超时（20s）')
+      log('[tunnel] localhost-run 超时（12s）')
+      diag(`TIMEOUT 12s. 累计输出: ${output.slice(-500)}`)
       try { child?.kill() } catch { /* ignore */ }
       finish(null)
-    }, 20000)
+    }, 12000)
 
     try {
-      child = spawn('ssh', [
+      child = spawn(sshBin, [
         '-o', 'StrictHostKeyChecking=no',
         '-o', 'UserKnownHostsFile=/dev/null',
         '-o', 'ServerAliveInterval=15',
@@ -94,12 +129,17 @@ function launchSshTunnel(port, log) {
       ], { stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (e) {
       clearTimeout(timer)
+      diag(`spawn 异常: ${e.message}`)
       finish(null)
       return
     }
+    child.on('error', (e) => diag(`child error: ${e.message}`))
+    child.on('exit', (c, s) => diag(`child exit code=${c} signal=${s}`))
 
     const onData = (buf) => {
       const text = buf.toString()
+      output += text
+      diag(`ssh输出: ${text.trim().slice(0, 200)}`)
       log(`[localhost-run] ${text.trim().slice(0, 200)}`)
       // 真实隧道域名现在是 *.app.lhr.life；旧域名 *.localhost.run 需排除 admin 管理面板
       const m = text.match(/https:\/\/[a-z0-9-]+\.(?:app\.)?lhr\.life/i)

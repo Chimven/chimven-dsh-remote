@@ -1,6 +1,6 @@
 /* global window, fetch, setInterval, clearTimeout, setTimeout, navigator */
-// dsh-remote-bridge — 左侧栏面板：二维码 + 六位配对码 + 连接状态
-// 纯前端，只消费注入的 slots；数据来自 Host 网关 http://127.0.0.1:37891/api/status
+// dsh-remote-bridge — 左侧栏面板：二维码 + 六位配对码 + 状态信息 + 隧道开关
+// 纯前端，只消费注入的 slots；数据来自 Host 网关 http://127.0.0.1:37891
 window.__ModuleLoader__.load({
   id: 'dsh-remote-bridge',
   factory: (require) => {
@@ -12,7 +12,8 @@ window.__ModuleLoader__.load({
     var PANEL_ID = 'dsh-remote-bridge-panel'
     // 端口可被宿主覆盖（window.__DSH_BRIDGE_PORT__），默认与 cordis.patch.yml 一致
     var PORT = (typeof window !== 'undefined' && window.__DSH_BRIDGE_PORT__) || 37891
-    var API = 'http://127.0.0.1:' + PORT + '/api/status'
+    var BASE = 'http://127.0.0.1:' + PORT
+    var API = BASE + '/api/status'
 
     // ---- 链环图标（内联 SVG，接收 size）----
     function LinkIcon(props) {
@@ -28,30 +29,91 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ---- 模块级状态缓存 ----
+    // 面板切换会被卸载/重挂载，状态放组件里会回到 null（显示"未连接"闪烁）。
+    // 放到模块级：数据常驻 + 后台常驻轮询，切回来立即显示最新状态。
+    var cache = { data: null, tunnel: null, dataAt: 0, tunnelAt: 0 }
+    var listeners = []          // 挂载中的面板实例
+    var pollTimer = null
+    var POLL_MS = 15000
+
+    function emit() {
+      for (var i = 0; i < listeners.length; i++) listeners[i]()
+    }
+    function fetchStatus() {
+      return fetch(API, { cache: 'no-store' })
+        .then(function (r) { return r.json() })
+        .then(function (j) {
+          if (j && j.ok) { cache.data = j; cache.dataAt = Date.now(); emit() }
+        })
+        .catch(function () { /* 网关暂时不可用，保留上次数据 */ })
+    }
+    function fetchTunnel() {
+      return fetch(BASE + '/api/tunnel/status', { cache: 'no-store' })
+        .then(function (r) { return r.json() })
+        .then(function (j) {
+          if (j && j.ok) { cache.tunnel = j; cache.tunnelAt = Date.now(); emit() }
+        })
+        .catch(function () { /* 保留上次状态 */ })
+    }
+    function refreshAll() { return Promise.all([fetchStatus(), fetchTunnel()]) }
+    function ensurePolling() {
+      if (!pollTimer) pollTimer = setInterval(refreshAll, POLL_MS)
+    }
+    // 有人挂载时启动轮询；切回来立即刷新，不等下一个 15s 周期
+    function acquire() {
+      ensurePolling()
+      refreshAll()
+    }
+    function release() {
+      // 延迟释放：面板切换间隙不立刻停，避免反复启停
+      setTimeout(function () {
+        if (!listeners.length && pollTimer) { clearInterval(pollTimer); pollTimer = null }
+      }, 5000)
+    }
+
     // ---- 面板主体 ----
     function BridgePanel() {
-      var st = useState(null), data = st[0], setData = st[1]
       var er = useState(''), err = er[0], setErr = er[1]
       var lr = useState(false), loading = lr[0], setLoading = lr[1]
       var cr = useState(''), copied = cr[0], setCopied = cr[1]
+      var tg = useState(false), tunnelBusy = tg[0], setTunnelBusy = tg[1]
+      var tf = useState(''), tunnelMsg = tf[0], setTunnelMsg = tf[1]
+      // 强制刷新钩子：模块缓存更新时触发本实例重渲染（用递增计数保证 state 变化）
+      var fr = useState(0), force = fr[1]
+      var bump = function () { force(function (n) { return n + 1 }) }
+      // 数据直接读模块缓存——重渲染时自动拿到最新值，切面板不闪烁
+      var data = cache.data
+      var tunnel = cache.tunnel
 
+      var loadTunnel = useCallback(function () { return fetchTunnel() }, [])
       var load = useCallback(function () {
         setLoading(true)
-        fetch(API, { cache: 'no-store' })
-          .then(function (r) { return r.json() })
-          .then(function (j) {
-            if (j && j.ok) { setData(j); setErr('') }
-            else setErr('网关未响应，请确认 dsh 正在运行')
-          })
-          .catch(function () { setErr('无法连接网关 127.0.0.1:' + PORT) })
-          .finally(function () { setLoading(false) })
+        return fetchStatus().finally(function () { setLoading(false) })
       }, [])
 
       useEffect(function () {
-        load()
-        var t = setInterval(load, 30000) // 每 30 秒刷新，配对码会更新
-        return function () { clearInterval(t) }
-      }, [load])
+        listeners.push(bump)
+        acquire()               // 挂载即启动/复用常驻轮询（首次会自动拉一次）
+        return function () {
+          var i = listeners.indexOf(bump)
+          if (i >= 0) listeners.splice(i, 1)
+          release()
+        }
+      }, [])
+
+      function refreshCode() {
+        setLoading(true)
+        // 走 /api/status?refresh=1：新网关会换码，旧网关忽略参数但本来就每次换码，
+        // 因此面板与网关版本不一致时也不会出现"刷新按钮没反应"。
+        fetch(API + '?refresh=1', { cache: 'no-store' })
+          .then(function (r) { return r.json() })
+          .then(function (j) {
+            if (j && j.ok) { cache.data = j; cache.dataAt = Date.now(); emit() }
+          })
+          .catch(function () {})
+          .finally(function () { setLoading(false) })
+      }
 
       function copyLink() {
         if (!data || !data.link) return
@@ -61,18 +123,97 @@ window.__ModuleLoader__.load({
         }).catch(function () {})
       }
 
-      var box = { padding: '20px', boxSizing: 'border-box', fontFamily: 'inherit' }
+      function toggleTunnel() {
+        if (tunnelBusy) return
+        var action = (tunnel && tunnel.enabled) ? 'stop' : 'start'
+        setTunnelBusy(true)
+        setTunnelMsg(action === 'start' ? '正在连接公网隧道…' : '正在关闭…')
+        fetch(BASE + '/api/tunnel/' + action, { method: 'POST' })
+          .then(function (r) { return r.json() })
+          .then(function (j) {
+            if (j && j.ok) {
+              // 更新模块缓存（不是组件本地 state），所有面板实例同步
+              cache.tunnel = j.enabled !== undefined ? j : Object.assign({}, cache.tunnel || {}, { enabled: action === 'start' })
+              cache.tunnelAt = Date.now()
+              emit()
+              load()  // 刷新二维码/链接（地址可能变了）
+              setTunnelMsg(action === 'start'
+                ? (j.enabled ? '隧道已开启' : ('隧道开启失败：' + (j.note || '请检查网络后重试')))
+                : '隧道已关闭')
+            } else {
+              setTunnelMsg('操作失败：' + ((j && j.error) || '未知错误'))
+            }
+          })
+          .catch(function () { setTunnelMsg('请求失败，请确认 dsh 正在运行') })
+          .finally(function () {
+            setTunnelBusy(false)
+            setTimeout(loadTunnel, 1500) // 隧道地址解析是异步的，稍后再拉一次状态
+          })
+      }
+
+      // 面板整体不可选中：像原生 App，拖动/点击不会误选中文字
+      // 用视口上限 + overflowY:auto，内容多时能上下滚动
+      var box = {
+        padding: '20px', boxSizing: 'border-box', fontFamily: 'inherit',
+        userSelect: 'none', WebkitUserSelect: 'none', msUserSelect: 'none',
+        // 不设 height:100%（父容器可能是 flex，会冲突）；用视口上限保证超高可滚
+        maxHeight: 'calc(100vh - 96px)', overflowY: 'auto', overflowX: 'hidden',
+        overscrollBehavior: 'contain',
+      }
       var card = { background: 'rgba(127,127,127,.06)', border: '1px solid rgba(127,127,127,.14)', borderRadius: '14px', padding: '16px', marginBottom: '14px' }
-      var codeStyle = { fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: '32px', letterSpacing: '8px', fontWeight: 600, textAlign: 'center', margin: '6px 0' }
+      var codeStyle = { fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: '32px', letterSpacing: '8px', fontWeight: 600, textAlign: 'center', margin: '6px 0', userSelect: 'text', WebkitUserSelect: 'text' }
+      var selectable = { userSelect: 'text', WebkitUserSelect: 'text' }
       var btn = { width: '100%', padding: '10px', borderRadius: '10px', border: '1px solid rgba(127,127,127,.2)', background: 'rgba(127,127,127,.08)', color: 'inherit', fontSize: '13px', cursor: 'pointer' }
       var muted = { fontSize: '12px', opacity: .62, lineHeight: 1.6 }
-      var dot = { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', marginRight: '6px', verticalAlign: 'middle' }
+      // 红黄绿状态灯：加亮配色 + 光晕，一眼可辨
+      var C_RED = '#E5484D', C_YELLOW = '#F5A524', C_GREEN = '#2FA36B', C_GRAY = '#8B8680'
+      function lamp(color) {
+        return {
+          display: 'inline-block', width: '10px', height: '10px', borderRadius: '50%',
+          marginRight: '8px', verticalAlign: 'middle', background: color,
+          boxShadow: '0 0 0 3px ' + color + '26, 0 0 8px ' + color + '80',
+        }
+      }
+      var tunnelBtn = {
+        width: '100%', padding: '11px', borderRadius: '10px', fontSize: '13px', fontWeight: 600, cursor: tunnelBusy ? 'wait' : 'pointer',
+        border: '1px solid ' + ((tunnel && tunnel.enabled) ? 'rgba(58,166,117,.4)' : 'rgba(127,127,127,.25)'),
+        background: (tunnel && tunnel.enabled) ? 'rgba(58,166,117,.12)' : 'rgba(127,127,127,.08)',
+        color: (tunnel && tunnel.enabled) ? '#3aa675' : 'inherit',
+        opacity: tunnelBusy ? .6 : 1,
+      }
+
+      var tunnelOn = !!(tunnel && tunnel.enabled)
+      var tunnelHealthy = tunnelOn && tunnel.reachable
+      var tunnelUnknown = !tunnel   // 缓存还没数据：显示"读取中"，不误导为"已关闭"
 
       return h('div', { style: box },
         h('h2', { style: { margin: '0 0 4px', fontSize: '18px', fontWeight: 600 } }, '远程连接'),
         h('p', { style: Object.assign({}, muted, { margin: '0 0 18px' }) }, '从手机浏览器端到端加密控制本机 dsh'),
 
         err && h('div', { style: { color: '#C4553F', fontSize: '13px', marginBottom: '14px' } }, err),
+
+        // ---- 隧道开关 ----
+        h('div', { style: card },
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' } },
+            h('div', { style: { fontSize: '13px', fontWeight: 600 } }, '公网隧道'),
+            h('span', { style: { fontSize: '11px', opacity: .7 } },
+              tunnelBusy ? '处理中…' : (tunnelUnknown ? '读取中…' : (tunnelOn ? '已开启' : '已关闭'))
+            )
+          ),
+          h('div', { style: Object.assign({}, muted, { marginBottom: '10px' }) },
+            h('span', { style: lamp(tunnelUnknown ? C_GRAY : (tunnelHealthy ? C_GREEN : (tunnelOn ? C_YELLOW : C_RED))) }),
+            tunnelUnknown ? '正在读取状态…'
+              : (tunnelHealthy ? '隧道通畅' : (tunnelOn ? '开启中或暂时不可达' : '已关闭（手机无法连接）'))
+          ),
+          h('button', { style: tunnelBtn, onClick: toggleTunnel, disabled: tunnelBusy || tunnelUnknown },
+            tunnelBusy ? '请稍候…' : (tunnelUnknown ? '读取状态中…' : (tunnelOn ? '关闭隧道' : '开启隧道'))
+          ),
+          tunnelMsg && h('div', { style: { marginTop: '8px', fontSize: '11px', lineHeight: 1.5, color: (tunnelOn ? '#3aa675' : '#C4553F'), opacity: .9 } }, tunnelMsg),
+          tunnelOn && tunnel.publicUrl && h('div', { style: Object.assign({}, muted, selectable, { marginTop: '8px', wordBreak: 'break-all', fontSize: '11px' }) }, tunnel.publicUrl),
+          h('div', { style: Object.assign({}, muted, { marginTop: '8px', fontSize: '11px' }) },
+            '手机远程连接需要开启隧道；关闭后仅本机可用。'
+          )
+        ),
 
         data && h('div', null,
           // 二维码
@@ -88,27 +229,24 @@ window.__ModuleLoader__.load({
             h('div', { style: { fontSize: '12px', opacity: .62, marginBottom: '2px' } }, '六位配对码'),
             h('div', { style: codeStyle }, data.code || '——————'),
             h('div', { style: Object.assign({}, muted, { textAlign: 'center', marginBottom: '10px' }) }, '手机页面会自动取最新码，此码用于手动输入'),
-            h('button', { style: btn, onClick: load }, loading ? '刷新中…' : '刷新配对码')
+            h('button', { style: btn, onClick: refreshCode }, loading ? '刷新中…' : '刷新配对码')
           ),
 
           // 状态信息
           h('div', { style: card },
             h('div', { style: { fontSize: '13px', fontWeight: 600, marginBottom: '10px' } }, '连接状态'),
             h('div', { style: muted },
-              h('span', { style: Object.assign({}, dot, { background: data.clients > 0 ? '#3aa675' : '#9B968C' }) }),
-              data.clients > 0 ? ('已连接 ' + data.clients + ' 台设备') : '等待设备连接'
+              h('span', { style: lamp(data.clients > 0 ? C_GREEN : (tunnelHealthy ? C_YELLOW : C_RED)) }),
+              data.clients > 0 ? ('已连接 ' + data.clients + ' 台设备')
+                : (tunnelHealthy ? '等待设备连接' : '隧道未就绪，手机无法连接')
             ),
-            h('div', { style: Object.assign({}, muted, { marginTop: '6px' }) },
-              h('span', { style: Object.assign({}, dot, { background: data.tunnelOk ? '#3aa675' : '#C4553F' }) }),
-              data.tunnelOk ? '公网隧道正常' : '隧道不可用（仅本机）'
-            ),
-            h('div', { style: Object.assign({}, muted, { marginTop: '8px', wordBreak: 'break-all' }) }, data.publicUrl)
+            h('div', { style: Object.assign({}, muted, selectable, { marginTop: '8px', wordBreak: 'break-all' }) }, data.publicUrl)
           ),
 
           // 复制链接
           h('button', { style: btn, onClick: copyLink }, copied ? '已复制链接' : '复制手机链接'),
           h('p', { style: Object.assign({}, muted, { marginTop: '12px', fontSize: '11px' }) },
-            '若扫码失败，可复制链接到手机浏览器打开。需保持 dsh 与隧道守护进程运行。')
+            '若扫码失败，可复制链接到手机浏览器打开。需要保持 dsh 运行。')
         )
       )
     }

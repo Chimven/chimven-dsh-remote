@@ -56,6 +56,89 @@ function applyInner(ctx, config = {}) {
   // 包装 invoke，把 clientId 透传给 onStream
   const invoke = (method, params, callCtx = {}) => methods.invoke(method, params, callCtx)
 
+  // ---- 隧道控制器：供网关 API 与左侧栏面板开关调用 ----
+  // 用户偏好持久化：关掉后重启 dsh 不再自动开隧道（除非手动开）
+  const WANT_KEY = 'tunnelWanted'
+  let wantTunnel = true
+  try { wantTunnel = ctx?.storages?.[WANT_KEY] !== false } catch { /* ignore */ }
+  function saveWant(v) {
+    wantTunnel = v
+    try { if (ctx?.storages) ctx.storages[WANT_KEY] = v } catch { /* ignore */ }
+  }
+
+  function writeTunnelState(url, provider) {
+    try {
+      writeFileSync(join(STORE_DIR, 'tunnel.json'), JSON.stringify({
+        publicUrl: url,
+        port: cfg.port,
+        provider: provider || 'daemon-ssh',
+        updatedAt: new Date().toISOString(),
+      }, null, 2), 'utf8')
+    } catch { /* ignore */ }
+  }
+
+  const tunnelController = {
+    async status() {
+      const active = !!(tunnel && tunnel.provider !== 'none')
+      let reachable = false
+      if (active) {
+        try {
+          const r = await fetch(tunnel.publicUrl + '/api/health', { signal: AbortSignal.timeout(6000) })
+          const o = await r.json()
+          reachable = !!o.ok
+        } catch { /* ignore */ }
+      }
+      return {
+        enabled: active,
+        wanted: wantTunnel,
+        reachable,
+        publicUrl: active ? tunnel.publicUrl : null,
+        provider: tunnel?.provider || 'none',
+        note: tunnel?.note || '',
+      }
+    },
+    async start() {
+      if (tunnel && tunnel.provider !== 'none') {
+        return { enabled: true, publicUrl: tunnel.publicUrl, provider: tunnel.provider, note: '隧道已在运行' }
+      }
+      saveWant(true)
+      log('[tunnel] 面板手动开启隧道…')
+      const t = await startTunnel({ port: cfg.port, provider: cfg.transport, binDir: cfg.binDir, publicUrl: cfg.publicUrl, log })
+      tunnel = t
+      if (t && t.publicUrl) {
+        writeTunnelState(t.publicUrl, t.provider)
+        state.publicUrl = t.publicUrl
+        state.provider = t.provider
+        state.note = t.note
+        const p = gateway?.createPair()
+        if (p) {
+          state.pairCode = p.code
+          state.pairExpiresAt = p.expiresAt
+          state.pairUrl = pairingUrl(t.publicUrl, p.code, device.publicKey, cfg.pagesUrl)
+          publishPair(state)
+        }
+        log(`[tunnel] 面板开启成功: ${t.publicUrl}`)
+      }
+      var note = t?.note || ''
+      if ((!t || t.provider === 'none') && Array.isArray(t?.errors) && t.errors.length) {
+        note = '隧道服务暂时拒绝分配地址（免费服务限流），请稍等几分钟再试。详情：' + t.errors.join(' | ')
+      }
+      return { enabled: !!(t && t.provider !== 'none'), publicUrl: t?.publicUrl || null, provider: t?.provider || 'none', note }
+    },
+    async stop() {
+      saveWant(false)
+      try { tunnel?.stop?.() } catch { /* ignore */ }
+      const wasActive = !!(tunnel && tunnel.provider !== 'none')
+      tunnel = { provider: 'none', publicUrl: `http://127.0.0.1:${cfg.port}`, stop: () => {} }
+      state.publicUrl = tunnel.publicUrl
+      state.provider = 'none'
+      // 写回文件让 /api/status 与面板同步显示"已关闭"
+      writeTunnelState(tunnel.publicUrl, 'none')
+      log('[tunnel] 面板已关闭隧道')
+      return { enabled: false, publicUrl: tunnel.publicUrl, provider: 'none', wasActive }
+    },
+  }
+
   async function start() {
     if (started || !cfg.enabled) return
     started = true
@@ -84,18 +167,26 @@ function applyInner(ctx, config = {}) {
             publishPair(state)
           } catch { /* ignore */ }
         },
+        tunnelController,
       })
       gatewayRef = gateway
       const addr = await gateway.start(cfg.port, cfg.host)
       log(`[gateway] 本机监听 http://${cfg.host}:${addr.port}`)
 
-      tunnel = await startTunnel({
-        port: cfg.port,
-        provider: cfg.transport,
-        binDir: cfg.binDir,
-        publicUrl: cfg.publicUrl,
-        log,
-      })
+      if (!wantTunnel) {
+        // 用户在面板关过隧道：本次启动保持关闭，等手动开启
+        tunnel = { provider: 'none', publicUrl: `http://127.0.0.1:${cfg.port}`, stop: () => {}, note: '已按上次偏好保持关闭' }
+        log('[tunnel] 按用户偏好保持关闭（可在面板开启）')
+      } else {
+        tunnel = await startTunnel({
+          port: cfg.port,
+          provider: cfg.transport,
+          binDir: cfg.binDir,
+          publicUrl: cfg.publicUrl,
+          log,
+        })
+        if (tunnel?.publicUrl) writeTunnelState(tunnel.publicUrl, tunnel.provider)
+      }
       log(`[tunnel] 方案=${tunnel.provider} 地址=${tunnel.publicUrl}`)
 
       const pair = gateway.createPair()
@@ -130,7 +221,10 @@ function applyInner(ctx, config = {}) {
       if (tunnel.provider === 'none' && cfg.transport !== 'none') {
         let retrying = false
         let attempts = 0
-        const MAX_ATTEMPTS = 20 // 最多约 20 分钟
+        // localhost.run 免费隧道有连接频率限制：短时间反复连接会触发限流，
+        // 表现为 ssh 连上却不分配 URL。降低重试频率，避免自己把配额耗光。
+        const MAX_ATTEMPTS = 5        // 最多 5 次
+        const RETRY_MS = 3 * 60 * 1000 // 每 3 分钟一次
         const tunnelRetry = setInterval(async () => {
           if (retrying || attempts >= MAX_ATTEMPTS) return
           retrying = true
@@ -163,7 +257,7 @@ function applyInner(ctx, config = {}) {
           } finally {
             retrying = false
           }
-        }, 60000)
+        }, RETRY_MS)
         tunnelRetry.unref?.()
       }
 

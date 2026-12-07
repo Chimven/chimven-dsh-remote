@@ -1,7 +1,7 @@
 // bridge/lib/history.js — 会话历史读取（三级回退）
 // 1) ctx.sessions.get(id).snapshotEvents()  2) sessionQuery.readSurface(id)  3) fzstd 解压 jsonl
 
-import { readFileSync, existsSync, readdirSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -28,25 +28,43 @@ function getFzstd() {
   return null
 }
 
-/** 找到 session 对应的 zstd 文件（目录名 session-<uuid> 或裸 uuid 都兼容） */
-export function findSessionFile(sessionId) {
-  if (!existsSync(SESSIONS_DIR)) return null
-  const bare = sessionId.replace(/^session-/, '')
-  const names = [sessionId, bare]
+// 目录索引缓存：sessions 下有几十个目录，每次 history 全量扫很慢。
+// 按目录 mtime 失效——新建会话时索引自动刷新。
+let fileIndex = null
+let fileIndexMtime = 0
+function buildFileIndex() {
+  const idx = new Map()  // sessionId(带/不带前缀) -> 文件路径
+  if (!existsSync(SESSIONS_DIR)) return idx
   try {
     for (const wsDir of readdirSync(SESSIONS_DIR)) {
       const wsPath = join(SESSIONS_DIR, wsDir)
       let subs = []
       try { subs = readdirSync(wsPath) } catch { continue }
       for (const sub of subs) {
-        if (names.includes(sub)) {
-          const p = join(wsPath, sub, 'session.v4.jsonl.zstd')
-          if (existsSync(p)) return p
-        }
+        const p = join(wsPath, sub, 'session.v4.jsonl.zstd')
+        if (!existsSync(p)) continue
+        idx.set(sub, p)
+        const bare = sub.replace(/^session-/, '')
+        if (bare !== sub) idx.set(bare, p)
+        else idx.set('session-' + sub, p)
       }
     }
   } catch { /* ignore */ }
-  return null
+  return idx
+}
+function getFileIndex() {
+  let mtime = 0
+  try { mtime = statSync(SESSIONS_DIR).mtimeMs } catch {}
+  if (!fileIndex || mtime !== fileIndexMtime) {
+    fileIndex = buildFileIndex()
+    fileIndexMtime = mtime
+  }
+  return fileIndex
+}
+
+/** 找到 session 对应的 zstd 文件（目录名 session-<uuid> 或裸 uuid 都兼容） */
+export function findSessionFile(sessionId) {
+  return getFileIndex().get(sessionId) || null
 }
 
 /** 将原始事件数组投影为手机可渲染的 message[] */
@@ -84,17 +102,19 @@ export function projectEvents(events, limit = 300) {
 
 /** 三级回退读取历史 */
 export async function readHistory(services, sessionId, limit = 300) {
-  // 1) 宿主快照
+  // 1) 宿主快照 —— 空数组不算命中，必须继续回退到文件（否则历史永远显示空）
   const snap = services.sessionSnapshot(sessionId)
   const snapEvents = Array.isArray(snap) ? snap : snap?.events
-  if (snapEvents) return { messages: projectEvents(snapEvents, limit), source: 'snapshot' }
+  if (Array.isArray(snapEvents) && snapEvents.length) {
+    return { messages: projectEvents(snapEvents, limit), source: 'snapshot' }
+  }
 
   // 2) sessionQuery
   const query = services.sessionQuery()
   if (typeof query?.readSurface === 'function') {
     try {
       const surface = await query.readSurface(sessionId)
-      if (Array.isArray(surface?.events)) {
+      if (Array.isArray(surface?.events) && surface.events.length) {
         return { messages: projectEvents(surface.events, limit), source: 'surface' }
       }
     } catch { /* fall through */ }

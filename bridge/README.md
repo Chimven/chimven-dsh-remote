@@ -8,6 +8,9 @@
 2. 拉起一条公网隧道（localhost.run / cloudflare / ngrok 自动降级）
 3. 生成一次性配对码与二维码
 4. **自己托管手机页面**（页面已打进本包，无需 GitHub Pages）
+5. 在 dsh 左侧栏注入「远程连接」面板：二维码、六位码、红黄绿状态灯、**隧道开关**
+
+安装重启后，直接在 dsh 左侧栏点「远程连接」即可扫码配对；隧道开不了时面板会显示具体原因。
 
 ---
 
@@ -124,6 +127,14 @@ Windows 上 SSH 会把 `localhost` 解析成 IPv6 `::1`，而网关只监听 IPv
 
 **⑥ dsh 的插件面板里看不到这个插件**
 插件必须同时登记在 `package.json` 的 `dependencies` 和 `dsh.profile.bundles` 里。用上面的 `dsh plugin ... add` 命令安装会自动登记 dependencies。
+
+**⑦ 侧边栏开关点了没反应 / 隧道开不起来**
+先看 `~/.dsh/remote-bridge/tunnel-debug.log` 里的 `sshBin=`：
+- 如果是 `C:\Windows\System32\OpenSSH\ssh.exe`（9.5p2），它连上 localhost.run 却**不返回地址**——装 Git for Windows，程序会优先用 Git 的 10.3；
+- 如果日志只有 connection id 没有 URL，是 localhost.run 免费服务**限流**（短时间连太多次），等几分钟再开。
+
+**⑧ 从别的面板切回来，状态先显示"未连接"**
+已修复：状态缓存在模块级并常驻轮询，切回来会立即显示最新状态。首次打开需要拉一次数据，会短暂显示灰色"读取中…"。
 
 ---
 

@@ -35,6 +35,8 @@ The session key is negotiated over ECDH (P-256) during pairing and never leaves 
 - **Full chat** — stream messages both ways, collapsible reasoning, token usage, Markdown and code blocks
 - **Connection state** — connected / reconnecting / PC offline, exponential backoff auto-reconnect
 - **End-to-end encryption** — ECDH P-256 + HKDF-SHA256 + AES-256-GCM, one-time 6-digit pairing code valid for 5 minutes
+- **In-app QR scanner** — the phone page can open the camera and scan a pairing QR directly (jsQR loaded on demand; works under the page's CSP)
+- **dsh sidebar panel** — a "远程连接" panel on the left sidebar shows the QR, the 6-digit code, connection status and a **tunnel on/off switch** with red/amber/green status lamps. State is cached at module level so switching panels never flashes a false "disconnected".
 
 ### The phone page
 
@@ -58,7 +60,7 @@ The gateway also serves this page itself from `/` when it is bundled (see below)
 3. PC validates the code, runs ECDH with its private key and the phone's public key, derives an AES-256 session key with HKDF-SHA256, and returns its public key
 4. Both sides derive the same 32-byte session key (HKDF-SHA256 over the same ECDH point on the same curve)
 
-A deliberate detail: the QR embeds `h` (tunnel host), `p` (code) and `k` (PC public key), but the page only **requires** `h` + `k` — it fetches the pairing code live from `GET /api/pair/code` on that host instead of trusting the QR copy, because codes expire after 5 minutes. A QR you scanned twenty minutes ago still pairs.
+A deliberate detail: the QR embeds only `h` (tunnel host) and `k` (PC public key) plus a cache-busting `v=2` — **no pairing code**. The page fetches the code live from `GET /api/pair/code` on that host, because codes expire after 5 minutes. A QR you scanned twenty minutes ago still pairs. (Older QRs carrying `p` are still accepted for compatibility.)
 
 On the way back, `/api/pair` returns `serverPublic`, and the page compares it against the `k` it read from the QR — a mismatch (man-in-the-middle) is rejected with a warning. After a successful pairing the code is consumed and the plugin immediately rotates a fresh one.
 
@@ -82,11 +84,11 @@ dsh persists sessions as compressed blobs, and "fetch a conversation" means some
 
 | Tier | Source | Used for | Cost |
 |---|---|---|---|
-| 1 | `recent.json` (the agent panel's 5 s refresh cache) | sessions the UI already knows about — list **and** history | cheapest; already in memory |
-| 2 | `readSurface()` | the live clone of the *currently streaming* session (equipped with JSON feedback) | medium; needs a live agent |
-| 3 | `session_file.text.fzstd` | older sessions, from the raw session file | most expensive; real decompression |
+| 1 | `sessions.get(id).snapshotEvents()` | sessions live in the host's memory | cheapest; already in memory |
+| 2 | `sessionQuery.readSurface()` | the live clone of the *currently streaming* session | medium; needs a live agent |
+| 3 | `session.v4.jsonl.zstd` from disk | older sessions, decompressed with fzstd | most expensive; real decompression |
 
-Tier 3 mirrors the dsh session-file format: the fzstd blob is decompressed, then messages are projected out of the agent / surface / trail structure. That is also why `session.history` exists as a *separate* method rather than being folded into `session.list` — a list that silently decompressed every old session on every reconnect would be a latency bomb.
+An **empty** tier-1 snapshot does not count as a hit — the reader falls through to the next tier instead of returning an empty history. The session-file index is cached in memory and invalidated on directory mtime, so repeated history reads don't rescan every workspace (measured: 2.6 s → 0.25 s, and messages actually appear). Tier 3 mirrors the dsh session-file format: the fzstd blob is decompressed line by line, then projected to `{role, text}`. That is also why `session.history` exists as a *separate* method rather than being folded into `session.list` — a list that silently decompressed every old session on every reconnect would be a latency bomb.
 
 ### HTTP and WebSocket routes
 
@@ -95,8 +97,11 @@ The gateway listens on `127.0.0.1:37891`:
 | Route | Method | Purpose |
 |---|---|---|
 | `/api/health` | GET | liveness + connected client count |
-| `/api/pair/code` | GET | current valid pairing code, rotating it if expired |
-| `/api/status` | GET | code, QR data URL, public URL, connection state (used by the dsh sidebar panel) |
+| `/api/pair/code` | GET | current valid pairing code (shared with the sidebar, stable across polls) |
+| `/api/status` | GET | code, QR data URL, public URL, connection state (used by the dsh sidebar panel); `?refresh=1` rotates the code |
+| `/api/tunnel/status` | GET | tunnel on/off, reachability, public URL, provider |
+| `/api/tunnel/start` | POST | start the public tunnel (used by the sidebar switch) |
+| `/api/tunnel/stop` | POST | stop the public tunnel; preference persists across dsh restarts |
 | `/api/pair` | POST | `{code, clientPublic, clientId}` → `{clientId, serverPublic}` |
 | `/`, `/index.html` | GET | the bundled phone page, if present |
 | `/ws` | WS upgrade | encrypted frame transport |
@@ -171,12 +176,12 @@ The plugin starts the gateway and the tunnel by itself. Look for these lines in 
 
 ```
 [dsh-remote-bridge] [gateway] 本机监听 http://127.0.0.1:37891
-[dsh-remote-bridge] [tunnel] 方案=localhost-run 地址=https://xxxx.app.localhost.run
+[dsh-remote-bridge] [tunnel] 方案=localhost-run 地址=https://xxxx.app.lhr.life
 [dsh-remote-bridge] [pair] 配对码=123456（5 分钟内有效）
-[dsh-remote-bridge] [pair] 扫码链接: https://<pages>/?h=<tunnel>&p=<code>&k=<publicKey>
+[dsh-remote-bridge] [pair] 扫码链接: https://<pages>/?h=<tunnel>&k=<publicKey>&v=2
 ```
 
-State also lives on disk at `~/.dsh/remote-bridge/` — `device.json` (identity + private key) and `pair.json` / `state.json` (live code, tunnel address, paired clients), written atomically (Electron does not always surface plugin logs). dsh itself also gains a **native sidebar panel** — injected into the `sidebar.panellist` / `main` slots, not a web page — which polls `/api/status` every 30 s (`client/index.js:52`), shows the connection state (waiting for pairing / pairing / paired / pairing error) and can force-refresh the QR or reconnect.
+State also lives on disk at `~/.dsh/remote-bridge/` — `device.json` (identity + private key), `pair.json` (live code / address) and `tunnel.json` (live tunnel address), written atomically (Electron does not always surface plugin logs). dsh itself also gains a **native sidebar panel** ("远程连接") — injected into the `sidebar.panellist` / `main` slots, not a web page. It shows the QR, the 6-digit code, three status lamps and a **tunnel on/off switch**; status is cached at module level with a 15 s background poll, so switching panels never flashes a false "disconnected". The panel text is non-selectable (only the codes/URLs remain copyable). Diagnostic output for tunnel problems goes to `~/.dsh/remote-bridge/tunnel-debug.log`.
 
 ### 3. Deploy the phone page
 
@@ -224,13 +229,19 @@ Edit the `dsh-remote-bridge` section of `cordis.patch.yml` (or the profile's cop
 
 All free tunnels hand out a new hostname on every PC restart, so re-pairing is required. For a fixed address use `custom`.
 
+**Windows / OpenSSH gotcha (measured):** the Windows-built-in OpenSSH **9.5p2** connects to `localhost.run` but never prints the assigned `https://…lhr.life` URL — the tunnel silently never establishes. Git's OpenSSH **10.3p1** works. The resolver prefers `C:\Program Files\Git\usr\bin\ssh.exe` and only falls back to the system OpenSSH. If neither works, install Git for Windows or set `transport: custom`.
+
+**Rate limiting:** `localhost.run`'s free no-key service stops assigning URLs if you reconnect many times in a short window (ssh still connects, but no URL is printed). The plugin backs off to a 3-minute × 5 retry schedule; wait a few minutes if the sidebar says "rate limited".
+
+The tunnel can be toggled from the sidebar panel — `POST /api/tunnel/stop` persists the "off" preference, so dsh will not silently reopen it on the next start.
+
 ---
 
 ## Security
 
 - **Nothing plaintext ever goes out**: the ECDH-derived session key exists only in the two endpoints' memory / local storage; tunnel and gateway forward envelopes
 - **Public-key pinning**: the QR contains the PC public key; the phone compares it during pairing
-- **Pairing-code hardening**: 6 digits, 5-minute TTL, single use, one live code at a time, auto-rotated after use
+- **Pairing-code hardening**: 6 digits, 5-minute TTL, single use; the sidebar and the phone share one stable "current code" (polling never rotates it), so a code you are typing cannot change under you. Only the explicit refresh button or a successful pairing rotates it.
 - **Method whitelist**: 11 methods, no shell / PTY / environment access; the only files touched are dsh session history, read through dsh's own store
 - **Loopback only**: the gateway binds `127.0.0.1`; public reachability depends entirely on an outbound tunnel, so the PC opens no inbound port
 - **Path redaction**: workspaces return only the last path segment, never the full PC path
@@ -252,6 +263,9 @@ Measured while building this (details in [docs/dsh-api-notes.md](docs/dsh-api-no
 - Complete `apply()` assembly of the Cordis plugin and loading via `dsh.profile.bundles`
 - Phone page rendering (embedded fonts, zero network requests, mobile viewport)
 - Tunnel behaviour: `lhr.life` hostname matching (the admin-panel hostname bug), SSH `-R 80:127.0.0.1:<port>` on Windows, `EADDRINUSE` diagnosis, and automatic fallback when `trycloudflare` times out in this network
+- The sidebar tunnel switch end-to-end: all three `/api/tunnel/*` routes, preference persistence, and the OpenSSH 9.5-vs-10.3 difference that determines whether `localhost.run` hands out a URL
+- jsQR decoding under the page's real CSP (injected `<script>`, not `new Function`), and the QR → auto-fetch-code pairing flow
+- History read after the empty-snapshot fallback + file-index cache fix: 2.6 s → 0.25 s, and messages actually render
 
 **Not yet confirmed — read this before trusting the feature**
 
@@ -278,7 +292,7 @@ Measured while building this (details in [docs/dsh-api-notes.md](docs/dsh-api-no
 │   │   ├── tunnel.js              # pluggable tunnels with automatic fallback
 │   │   ├── methods.js             # the 11-method whitelist
 │   │   ├── stream.js              # dsh events -> phone frames
-│   │   ├── history.js             # three-tier history read (recent.json -> readSurface -> fzstd)
+│   │   ├── history.js             # three-tier history read (snapshot -> readSurface -> fzstd), cached file index
 │   │   ├── services.js            # lazy facade over dsh internals (sessions, workspaces, models)
 │   │   ├── policy.js              # input validation
 │   │   └── store.js               # device identity, atomic state writes
@@ -299,7 +313,7 @@ Measured while building this (details in [docs/dsh-api-notes.md](docs/dsh-api-no
 ├── tools/
 │   ├── make-qr.mjs                # QR / link helpers
 │   ├── remote-qr.html             # standalone QR page
-│   └── tunnel-daemon.mjs          # tunnel supervision helper
+│   └── tunnel-daemon.mjs          # DEPRECATED standalone supervisor (do not run; plugin manages tunnels)
 └── .cache/                        # scratch and test output, not committed
 ```
 

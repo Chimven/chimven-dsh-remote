@@ -27,14 +27,17 @@ Dsh Remote 的思路是：**让 PC 上的 dsh 插件自己当服务器**，通�
 - **完整聊天**：流式收发消息，支持思考过程折叠、token 用量显示、Markdown/代码块渲染
 - **连接状态**：实时显示已连接 / 重连中 / 电脑离线，指数退避自动重连
 - **端到端加密**：ECDH P-256 + HKDF-SHA256 + AES-256-GCM，配对码一次性 + 5 分钟有效
+- **应用内扫码**：手机页面可直接调摄像头扫配对二维码（按需加载 jsQR，兼容页面 CSP）
+- **dsh 侧边栏面板**：左侧栏出现「远程连接」面板，显示二维码、六位码、红黄绿状态灯和**隧道开关**。状态在模块级缓存 + 15 秒后台轮询，切换面板不会闪现「未连接」
 
 ## 界面与素材
 
-手机端是一个零依赖的单文件 `app/index.html`（约 425KB，其中 376KB 是内嵌字体），视觉语言借鉴 Claude app：
+手机端是一个零依赖的单文件 `app/index.html`（约 945KB，其中约 748KB 是内嵌字体），视觉语言借鉴 Claude app：
 
-- **字体**：Claude 官方的 Anthropic Sans / Anthropic Serif（woff2，拉丁字符）已 base64 内嵌；中文用子集化的思源宋体 Noto Serif SC（158KB，覆盖页面全部中文）内嵌，避免落到系统宋体。全部零联网加载。
+- **字体**：Anthropic Sans / Anthropic Serif（woff2，拉丁字符）+ 子集化的思源宋体 Noto Serif SC / Noto Sans SC（覆盖页面中文）共四个字体，全部 base64 内嵌。全部零联网加载。
 - **图标**：DeepSeek 官方鲸鱼 logo（取自 `download.deepseek.com/favicon.svg`），统一渲染为黑色。
 - **品牌名**：界面使用标准全称 "DeepSeek Harness"。
+- **扫描功能**：内置 jsQR（约 130KB），仅在点击扫码时按需执行；二维码只含电脑地址与公钥，配对码实时从网关获取。
 
 ## 项目结构
 
@@ -111,7 +114,7 @@ node bin/install.mjs --pages https://<你的用户名>.github.io/<仓库名>/
 
 ### 换一台电脑安装
 
-插件包是**自包含**的（手机页面、字体、全部模块都在里面，约 534KB），新电脑不需要本项目源码，也不需要 GitHub Pages。
+插件包是**自包含**的（手机页面、字体、全部模块都在里面，tgz 约 600KB / 解压后约 1MB），新电脑不需要本项目源码，也不需要 GitHub Pages。前提：已安装 dsh、Node ≥ 22，且系统能连到隧道服务。
 
 ```bash
 # 1) 把 .cache/dsh-remote-bridge-0.1.0.tgz 拷到新电脑
@@ -134,12 +137,14 @@ node -e "const fs=require('fs'),p=process.env.USERPROFILE+'/.dsh/profiles/deskto
 
 ```
 [dsh-remote-bridge] [gateway] 本机监听 http://127.0.0.1:37891
-[dsh-remote-bridge] [tunnel] 方案=localhost-run 地址=https://xxxx.l localhost.run
+[dsh-remote-bridge] [tunnel] 方案=localhost-run 地址=https://xxxx.app.lhr.life
 [dsh-remote-bridge] [pair] 配对码=123456（5 分钟内有效）
-[dsh-remote-bridge] [pair] 扫码链接: https://<pages>/?h=<隧道>&p=<配对码>&k=<公钥>
+[dsh-remote-bridge] [pair] 扫码链接: https://<pages>/?h=<隧道>&k=<公钥>&v=2
 ```
 
-也可以访问 dsh Web UI 的面板路由 `/dsh-remote-bridge/status` 查看当前状态。
+注意二维码**不含配对码**：手机上打开后会自动向网关 `GET /api/pair/code` 取当前有效码，所以旧二维码也能用。
+
+也可以访问 dsh Web UI 左侧栏的「远程连接」面板查看二维码、状态灯和隧道开关；面板路由 `/dsh-remote-bridge/status` 仍可用。隧道排障日志在 `~/.dsh/remote-bridge/tunnel-debug.log`。
 
 ### 3. 部署手机页面
 
@@ -147,7 +152,9 @@ node -e "const fs=require('fs'),p=process.env.USERPROFILE+'/.dsh/profiles/deskto
 
 ### 4. 手机配对
 
-用手机扫日志里的二维码（或打开链接后手动输入 6 位配对码）。配对成功后自动进入聊天界面。
+用手机扫面板/日志里的二维码（或复制链接到手机打开）。配对成功后自动进入聊天界面。
+
+**手动连接**：如果无法扫码/打开链接，可以在手机页面填「电脑地址」（面板上显示的 `https://xxxx.app.lhr.life`，裸域名也行）+ 6 位配对码。填完地址会自动取当前码，也可以手动输入。注意：六位码只是凭证，**地址才是连接目标**，所以扫码/复制链接是最省事的路径。
 
 ## 配置
 
@@ -176,11 +183,17 @@ node -e "const fs=require('fs'),p=process.env.USERPROFILE+'/.dsh/profiles/deskto
 
 所有临时隧道的**地址在 PC 重启后会变化**，需要重新扫码配对。想要固定地址，建议用 `custom` + 自有域名。
 
+**Windows / OpenSSH 版本坑（实测）**：Windows 自带的 OpenSSH **9.5p2** 能连上 localhost.run，但**始终不打印分配到的 `https://…lhr.life` 地址**，隧道等于没建起来；Git 自带的 OpenSSH **10.3p1** 正常。程序会优先找 `C:\Program Files\Git\usr\bin\ssh.exe`，找不到才回退系统版本。如果都不行，请安装 Git for Windows，或改用 `transport: custom`。
+
+**频率限制**：localhost.run 免费无密钥服务在短时间内反复连接后会停止分配地址（ssh 连上但无 URL）。插件已改为 3 分钟 × 5 次的退避重试；若面板提示"限流"，等几分钟再开即可。
+
+隧道可以在左侧栏面板一键开关；点「关闭隧道」后偏好会被记住，下次启动 dsh 不会自动重开。
+
 ## 安全
 
 - **零明文上云**：ECDH 协商的会话密钥只存在两端内存/本地，隧道和网关只转发密文信封
 - **公钥校验**：二维码里包含 PC 公钥，手机配对时可比对，防中间人替换
-- **配对码防护**：6 位、5 分钟过期、一次性、单实例同时只有一个有效码
+- **配对码防护**：6 位、5 分钟过期、一次性；面板与手机共享同一个「当前码」，轮询不会换码（避免手动输入时码失效），只有点「刷新配对码」或配对成功后才换新
 - **方法白名单**：桥接只暴露 11 个白名单方法（status + session/workspace/model 共 10 个具体方法），任何 shell/pty/文件系统操作直接拒绝
 - **本机回环**：网关只监听 `127.0.0.1`，公网可达完全依赖出站隧道，PC 无公网入站
 - **路径脱敏**：工作区只回末级目录名，不泄露 PC 完整路径
