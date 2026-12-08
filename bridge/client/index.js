@@ -1,5 +1,5 @@
 /* global window, fetch, setInterval, clearTimeout, setTimeout, navigator */
-// dsh-remote-bridge — 左侧栏面板：二维码 + 六位配对码 + 状态信息 + 隧道开关
+// dsh-remote-bridge — 左侧栏面板：二维码 + 电脑地址 + 状态信息 + 隧道开关
 // 纯前端，只消费注入的 slots；数据来自 Host 网关 http://127.0.0.1:37891
 window.__ModuleLoader__.load({
   id: 'dsh-remote-bridge',
@@ -77,6 +77,7 @@ window.__ModuleLoader__.load({
       var er = useState(''), err = er[0], setErr = er[1]
       var lr = useState(false), loading = lr[0], setLoading = lr[1]
       var cr = useState(''), copied = cr[0], setCopied = cr[1]
+      var ca = useState(''), copiedAddr = ca[0], setCopiedAddr = ca[1]
       var tg = useState(false), tunnelBusy = tg[0], setTunnelBusy = tg[1]
       var tf = useState(''), tunnelMsg = tf[0], setTunnelMsg = tf[1]
       // 强制刷新钩子：模块缓存更新时触发本实例重渲染（用递增计数保证 state 变化）
@@ -102,24 +103,19 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      function refreshCode() {
-        setLoading(true)
-        // 走 /api/status?refresh=1：新网关会换码，旧网关忽略参数但本来就每次换码，
-        // 因此面板与网关版本不一致时也不会出现"刷新按钮没反应"。
-        fetch(API + '?refresh=1', { cache: 'no-store' })
-          .then(function (r) { return r.json() })
-          .then(function (j) {
-            if (j && j.ok) { cache.data = j; cache.dataAt = Date.now(); emit() }
-          })
-          .catch(function () {})
-          .finally(function () { setLoading(false) })
-      }
-
       function copyLink() {
         if (!data || !data.link) return
         navigator.clipboard.writeText(data.link).then(function () {
           setCopied(true)
           setTimeout(function () { setCopied(false) }, 1600)
+        }).catch(function () {})
+      }
+
+      function copyAddress() {
+        if (!data || !data.publicUrl) return
+        navigator.clipboard.writeText(data.publicUrl).then(function () {
+          setCopiedAddr(true)
+          setTimeout(function () { setCopiedAddr(false) }, 1600)
         }).catch(function () {})
       }
 
@@ -161,7 +157,7 @@ window.__ModuleLoader__.load({
         overscrollBehavior: 'contain',
       }
       var card = { background: 'rgba(127,127,127,.06)', border: '1px solid rgba(127,127,127,.14)', borderRadius: '14px', padding: '16px', marginBottom: '14px' }
-      var codeStyle = { fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: '32px', letterSpacing: '8px', fontWeight: 600, textAlign: 'center', margin: '6px 0', userSelect: 'text', WebkitUserSelect: 'text' }
+      var addressStyle = { fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: '15px', fontWeight: 600, textAlign: 'center', margin: '6px 0', wordBreak: 'break-all', lineHeight: 1.5 }
       var selectable = { userSelect: 'text', WebkitUserSelect: 'text' }
       var btn = { width: '100%', padding: '10px', borderRadius: '10px', border: '1px solid rgba(127,127,127,.2)', background: 'rgba(127,127,127,.08)', color: 'inherit', fontSize: '13px', cursor: 'pointer' }
       var muted = { fontSize: '12px', opacity: .62, lineHeight: 1.6 }
@@ -224,12 +220,14 @@ window.__ModuleLoader__.load({
             h('div', { style: Object.assign({}, muted, { marginTop: '10px' }) }, '手机相机扫描，打开后自动配对')
           ),
 
-          // 六位码
+          // 电脑地址（配对主入口）
           h('div', { style: card },
-            h('div', { style: { fontSize: '12px', opacity: .62, marginBottom: '2px' } }, '六位配对码'),
-            h('div', { style: codeStyle }, data.code || '——————'),
-            h('div', { style: Object.assign({}, muted, { textAlign: 'center', marginBottom: '10px' }) }, '手机页面会自动取最新码，此码用于手动输入'),
-            h('button', { style: btn, onClick: refreshCode }, loading ? '刷新中…' : '刷新配对码')
+            h('div', { style: { fontSize: '12px', opacity: .62, marginBottom: '8px' } }, '电脑地址'),
+            h('div', { style: Object.assign({}, addressStyle, selectable) }, data.publicUrl || '未获取'),
+            h('div', { style: Object.assign({}, muted, { marginBottom: '10px', fontSize: '11px' }) },
+              '手机页面填入此地址即可连接，配对信息会自动获取。'
+            ),
+            h('button', { style: btn, onClick: copyAddress }, copiedAddr ? '已复制地址' : '复制电脑地址')
           ),
 
           // 状态信息
@@ -239,8 +237,7 @@ window.__ModuleLoader__.load({
               h('span', { style: lamp(data.clients > 0 ? C_GREEN : (tunnelHealthy ? C_YELLOW : C_RED)) }),
               data.clients > 0 ? ('已连接 ' + data.clients + ' 台设备')
                 : (tunnelHealthy ? '等待设备连接' : '隧道未就绪，手机无法连接')
-            ),
-            h('div', { style: Object.assign({}, muted, selectable, { marginTop: '8px', wordBreak: 'break-all' }) }, data.publicUrl)
+            )
           ),
 
           // 复制链接

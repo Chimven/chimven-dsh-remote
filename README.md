@@ -34,9 +34,9 @@ The session key is negotiated over ECDH (P-256) during pairing and never leaves 
 - **Model selection** — reads the model list from dsh config and selects a model
 - **Full chat** — stream messages both ways, collapsible reasoning, token usage, Markdown and code blocks
 - **Connection state** — connected / reconnecting / PC offline, exponential backoff auto-reconnect
-- **End-to-end encryption** — ECDH P-256 + HKDF-SHA256 + AES-256-GCM, one-time 6-digit pairing code valid for 5 minutes
+- **End-to-end encryption** — ECDH P-256 + HKDF-SHA256 + AES-256-GCM; a short-lived one-time code is negotiated automatically, never typed by the user
 - **In-app QR scanner** — the phone page can open the camera and scan a pairing QR directly (jsQR loaded on demand; works under the page's CSP)
-- **dsh sidebar panel** — a "远程连接" panel on the left sidebar shows the QR, the 6-digit code, connection status and a **tunnel on/off switch** with red/amber/green status lamps. State is cached at module level so switching panels never flashes a false "disconnected".
+- **dsh sidebar panel** — a "远程连接" panel on the left sidebar shows the QR, the **PC address** (with copy button), connection status and a **tunnel on/off switch** with red/amber/green status lamps. State is cached at module level so switching panels never flashes a false "disconnected".
 
 ### The phone page
 
@@ -55,14 +55,14 @@ The gateway also serves this page itself from `/` when it is bundled (see below)
 
 ### Pairing
 
-1. Plugin starts → generates a one-time 6-digit code (5-minute TTL) → builds a QR URL (tunnel host + code + PC public key)
-2. Phone scans → WebCrypto generates an ECDH P-256 keypair → `POST /api/pair {code, clientPublic, clientId}`
+1. Plugin starts → generates a one-time code (5-minute TTL) → builds a QR URL (tunnel host + PC public key)
+2. Phone opens the page (by scanning or by entering the PC address) → the page fetches the current code from `GET /api/pair/code` automatically → WebCrypto generates an ECDH P-256 keypair → `POST /api/pair {code, clientPublic, clientId}`
 3. PC validates the code, runs ECDH with its private key and the phone's public key, derives an AES-256 session key with HKDF-SHA256, and returns its public key
 4. Both sides derive the same 32-byte session key (HKDF-SHA256 over the same ECDH point on the same curve)
 
 A deliberate detail: the QR embeds only `h` (tunnel host) and `k` (PC public key) plus a cache-busting `v=2` — **no pairing code**. The page fetches the code live from `GET /api/pair/code` on that host, because codes expire after 5 minutes. A QR you scanned twenty minutes ago still pairs. (Older QRs carrying `p` are still accepted for compatibility.)
 
-On the way back, `/api/pair` returns `serverPublic`, and the page compares it against the `k` it read from the QR — a mismatch (man-in-the-middle) is rejected with a warning. After a successful pairing the code is consumed and the plugin immediately rotates a fresh one.
+On the way back, `/api/pair` returns `serverPublic`, and the page compares it against the `k` it read from the QR — a mismatch (man-in-the-middle) **aborts the pairing** before any key is derived or stored. After a successful pairing the code is consumed and the plugin immediately rotates a fresh one.
 
 ### Requests and responses
 
@@ -143,7 +143,7 @@ cd bridge && npm install && cd ..
 node scripts/dev-server.mjs --port 37891
 ```
 
-Open `http://127.0.0.1:37891/` and enter the 6-digit code the console prints. Demo mode provides 2 workspaces, 3 sessions and a canned streaming reply.
+Open `http://127.0.0.1:37891/` — the demo page fetches its pairing info automatically; just click Connect. Demo mode provides 2 workspaces, 3 sessions and a canned streaming reply.
 
 > Browsers only expose `crypto.subtle` on **HTTPS or localhost**. That is why local access must be `127.0.0.1`/`localhost`; reaching it over plain HTTP on a LAN IP will fail to encrypt. Use a tunnel (below) or your own HTTPS.
 
@@ -181,7 +181,7 @@ The plugin starts the gateway and the tunnel by itself. Look for these lines in 
 [dsh-remote-bridge] [pair] 扫码链接: https://<pages>/?h=<tunnel>&k=<publicKey>&v=2
 ```
 
-State also lives on disk at `~/.dsh/remote-bridge/` — `device.json` (identity + private key), `pair.json` (live code / address) and `tunnel.json` (live tunnel address), written atomically (Electron does not always surface plugin logs). dsh itself also gains a **native sidebar panel** ("远程连接") — injected into the `sidebar.panellist` / `main` slots, not a web page. It shows the QR, the 6-digit code, three status lamps and a **tunnel on/off switch**; status is cached at module level with a 15 s background poll, so switching panels never flashes a false "disconnected". The panel text is non-selectable (only the codes/URLs remain copyable). Diagnostic output for tunnel problems goes to `~/.dsh/remote-bridge/tunnel-debug.log`.
+State also lives on disk at `~/.dsh/remote-bridge/` — `device.json` (identity + private key), `pair.json` (live code / address) and `tunnel.json` (live tunnel address), written atomically (Electron does not always surface plugin logs). dsh itself also gains a **native sidebar panel** ("远程连接") — injected into the `sidebar.panellist` / `main` slots, not a web page. It shows the QR, the **PC address** (copyable), three status lamps and a **tunnel on/off switch**; status is cached at module level with a 15 s background poll, so switching panels never flashes a false "disconnected". The panel text is non-selectable (only the URL remains copyable). Diagnostic output for tunnel problems goes to `~/.dsh/remote-bridge/tunnel-debug.log`.
 
 ### 3. Deploy the phone page
 
@@ -191,7 +191,7 @@ Self-hosting is the same story anywhere: commit `app/index.html` to any GitHub r
 
 ### 4. Pair your phone
 
-Scan the QR from the log (or open the link and type the 6-digit code). You land in the chat UI automatically.
+Scan the QR from the panel/log, or open the link on your phone and click Connect — the page fetches pairing info from the PC automatically. You land in the chat UI without typing any code.
 
 ---
 
@@ -207,7 +207,7 @@ Edit the `dsh-remote-bridge` section of `cordis.patch.yml` (or the profile's cop
 | `transport` | `auto` | `auto` / `localhost-run` / `cloudflare` / `ngrok` / `custom` / `none` |
 | `publicUrl` | `''` | required when `transport: custom` |
 | `binDir` | `''` | where `cloudflared` / `ngrok` binaries are looked up |
-| `pairCodeTtlMs` | `300000` | pairing code lifetime, clamped to 30 s – 1 h |
+| `pairCodeTtlMs` | `300000` | internal one-time code lifetime, clamped to 30 s – 1 h (not user-facing) |
 | `maxPromptBytes` | `262144` | per-message cap |
 | `maxHistoryMessages` | `300` | history cap |
 | `canExecuteCommands` | `false` | leave it false |

@@ -31,7 +31,9 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0;overscroll-behavior:none;touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;text-size-adjust:100%}
-body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;position:relative;overflow:hidden}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;position:relative;overflow:hidden;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 /* 极淡背景光晕：让液态玻璃有内容可折射，同时保持截图般的干净白 */
 body::before,body::after{content:"";position:fixed;border-radius:50%;filter:blur(100px);pointer-events:none;z-index:0}
 body::before{width:360px;height:360px;background:radial-gradient(circle,rgba(196,95,58,.11),transparent 68%);top:-130px;left:-100px}
@@ -83,13 +85,15 @@ button{cursor:pointer;border:none;background:none;padding:0}
 .btn:disabled{opacity:.4}
 .err-msg{color:#C4553F;font-size:12.5px;min-height:20px;margin-top:12px;text-align:center}
 .code-hint{font-size:12px;color:var(--text-mute);margin-top:14px;text-align:center;line-height:1.5}
-.host-row{margin:0 0 16px;width:100%}
-.host-row input{width:100%;height:44px;padding:0 12px;font-size:13px;font-family:var(--serif);background:rgba(127,127,127,.06);border:1px solid var(--line);border-radius:10px;color:var(--text);outline:none;box-sizing:border-box}
-.host-row input:focus{border-color:var(--text-soft)}
-.host-row input::placeholder{color:var(--text-mute);opacity:.7}
-.btn-scan{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;margin-top:10px;border-radius:14px;border:1px solid var(--line);background:rgba(127,127,127,.06);color:var(--text-soft);font-size:13.5px;cursor:pointer;transition:.16s}
-.btn-scan:hover{background:rgba(127,127,127,.11);color:var(--text)}
-.btn-scan svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.host-box{margin:0 0 18px;width:100%;text-align:left}
+.host-label{display:block;font-size:12px;color:var(--text-mute);margin-bottom:8px;letter-spacing:.02em}
+.host-input-wrap{position:relative;width:100%}
+.host-box input{width:100%;height:52px;padding:0 48px 0 14px;font-size:15px;font-family:var(--serif);background:rgba(127,127,127,.06);border:1px solid var(--line);border-radius:12px;color:var(--text);outline:none;box-sizing:border-box;transition:.18s}
+.host-box input:focus{border-color:var(--text-soft);background:rgba(127,127,127,.1)}
+.host-box input::placeholder{color:var(--text-mute);opacity:.65}
+.btn-scan{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:38px;height:38px;display:flex;align-items:center;justify-content:center;border:none;border-radius:9px;background:transparent;color:var(--text-mute);cursor:pointer;transition:.16s;padding:0}
+.btn-scan:hover{background:rgba(127,127,127,.12);color:var(--text)}
+.btn-scan svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .pair-hint{margin-top:44px;font-family:var(--serif);font-size:14px;color:var(--text-soft);line-height:1.9;max-width:300px;letter-spacing:.02em}
 
 /* 扫码弹层 */
@@ -319,26 +323,19 @@ button{cursor:pointer;border:none;background:none;padding:0}
       <div class="logo"><svg class="whale" viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M48.8354 10.0479C48.3232 9.79199 48.1025 10.2798 47.8032 10.5278C47.7007 10.6079 47.6143 10.7119 47.5273 10.8076C46.7793 11.624 45.9048 12.1597 44.7622 12.0957C43.0923 12 41.666 12.5356 40.4058 13.8398C40.1377 12.2319 39.2476 11.272 37.8926 10.6558C37.1836 10.3359 36.4668 10.0156 35.9702 9.31982C35.6235 8.82373 35.5293 8.27197 35.356 7.72754C35.2456 7.3999 35.1353 7.06396 34.7651 7.00781C34.3633 6.94385 34.2056 7.2876 34.0479 7.57568C33.418 8.75195 33.1733 10.0479 33.1973 11.3599C33.2524 14.312 34.4736 16.6641 36.8999 18.3359C37.1758 18.5278 37.2466 18.7197 37.1597 19C36.9946 19.5757 36.7974 20.1357 36.624 20.7119C36.5137 21.0801 36.3486 21.1597 35.9624 21C34.6309 20.4321 33.481 19.5918 32.4644 18.5757C30.7393 16.8721 29.1792 14.9917 27.2334 13.52C26.7764 13.1758 26.3193 12.856 25.8467 12.5518C23.8618 10.584 26.1069 8.96777 26.627 8.77588C27.1704 8.57568 26.8159 7.8877 25.0591 7.896C23.3022 7.90381 21.6953 8.50391 19.647 9.30371C19.3477 9.42383 19.0322 9.51172 18.7095 9.58398C16.8501 9.22363 14.9199 9.14355 12.9033 9.37598C9.10596 9.80762 6.07275 11.6396 3.84326 14.7681C1.16455 18.5278 0.53418 22.7998 1.30664 27.2559C2.11768 31.9521 4.46582 35.8398 8.07373 38.8799C11.8159 42.0322 16.1255 43.5762 21.041 43.2803C24.0269 43.104 27.3516 42.6963 31.1016 39.4561C32.0469 39.936 33.0396 40.1279 34.686 40.272C35.9546 40.3921 37.1758 40.208 38.1211 40.0078C39.6021 39.688 39.4995 38.2881 38.9639 38.0322C34.623 35.9678 35.5762 36.8081 34.71 36.1279C36.9155 33.4639 40.2402 30.6958 41.54 21.728C41.6426 21.0161 41.5557 20.5679 41.54 19.9917C41.5322 19.6396 41.6108 19.5039 42.0049 19.4639C43.0923 19.3359 44.1479 19.0317 45.1167 18.4878C47.9292 16.9199 49.064 14.3438 49.3315 11.2559C49.3711 10.7837 49.3237 10.2959 48.8354 10.0479ZM24.3262 37.8398C20.1196 34.4639 18.0791 33.3521 17.2358 33.3999C16.4482 33.4482 16.5898 34.3682 16.7632 34.9678C16.9443 35.5601 17.1812 35.9683 17.5117 36.4878C17.7402 36.832 17.8979 37.3442 17.2832 37.728C15.9282 38.584 13.5728 37.4399 13.4624 37.3838C10.7207 35.7358 8.42822 33.5601 6.81348 30.584C5.25342 27.7197 4.34766 24.6479 4.19775 21.3677C4.1582 20.5757 4.38672 20.2959 5.15869 20.1519C6.17529 19.96 7.22314 19.9199 8.23926 20.0718C12.5327 20.7119 16.1885 22.6719 19.2529 25.7759C21.002 27.5439 22.3252 29.6558 23.6885 31.7202C25.1377 33.9121 26.6978 36 28.6831 37.7119C29.3843 38.312 29.9434 38.7681 30.479 39.104C28.8643 39.2881 26.1699 39.3281 24.3262 37.8398ZM26.3433 24.6001C26.3433 24.248 26.6191 23.9678 26.9658 23.9678C27.0444 23.9678 27.1152 23.9839 27.1782 24.0078C27.2651 24.04 27.3438 24.0879 27.4067 24.1602C27.5171 24.272 27.5801 24.4321 27.5801 24.6001C27.5801 24.9521 27.3042 25.2319 26.9575 25.2319C26.6108 25.2319 26.3433 24.9521 26.3433 24.6001ZM32.6064 27.8799C32.2046 28.0479 31.8027 28.1919 31.4165 28.208C30.8179 28.2397 30.1641 27.9922 29.8096 27.688C29.2583 27.2158 28.8643 26.9521 28.6987 26.1279C28.6279 25.7759 28.6675 25.2319 28.7305 24.9199C28.8721 24.248 28.7144 23.8159 28.2495 23.4238C27.8716 23.104 27.3911 23.0161 26.8633 23.0161C26.666 23.0161 26.4849 22.9277 26.3511 22.856C26.1304 22.7441 25.9492 22.4639 26.1226 22.1201C26.1777 22.0078 26.4458 21.7358 26.5088 21.688C27.2256 21.272 28.0527 21.4077 28.8169 21.7197C29.5259 22.0161 30.0615 22.5601 30.834 23.3281C31.6216 24.2559 31.7632 24.5117 32.2124 25.208C32.5669 25.752 32.8901 26.312 33.1104 26.9521C33.2446 27.3521 33.0713 27.6802 32.6064 27.8799Z"/></svg></div>
       <h1>DeepSeek Harness</h1>
       <div class="pair-card">
-        <div class="code-input" id="codeInputs">
-          <input type="tel" inputmode="numeric" maxlength="1" autocomplete="off">
-          <input type="tel" inputmode="numeric" maxlength="1" autocomplete="off">
-          <input type="tel" inputmode="numeric" maxlength="1" autocomplete="off">
-          <input type="tel" inputmode="numeric" maxlength="1" autocomplete="off">
-          <input type="tel" inputmode="numeric" maxlength="1" autocomplete="off">
-          <input type="tel" inputmode="numeric" maxlength="1" autocomplete="off">
+        <div class="host-box">
+          <label class="host-label" for="hostInput">电脑地址</label>
+          <div class="host-input-wrap">
+            <input type="text" id="hostInput" placeholder="xxxx.app.lhr.life" autocomplete="off" spellcheck="false" autocapitalize="off">
+            <button class="btn-scan" id="btnScan" aria-label="扫描二维码" title="扫描二维码" onclick="window.__dshScan&&window.__dshScan()">
+              <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 7h.01M7 12h.01M7 17h.01M12 7h.01M17 7h.01M12 17h.01M17 17h.01M12 12h.01M17 12h.01"/></svg>
+            </button>
+          </div>
         </div>
-        <div class="host-row">
-          <input type="text" id="hostInput" placeholder="电脑地址（如 xxxx.app.lhr.life）" autocomplete="off" spellcheck="false" autocapitalize="off">
-        </div>
-        <div class="code-hint" id="codeHint">扫码会自动填地址；手动连接请填电脑地址 + 6 位码</div>
         <button class="btn" id="btnPair">连接</button>
-        <button class="btn-scan" id="btnScan" aria-label="扫描二维码" onclick="window.__dshScan&&window.__dshScan()">
-          <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 7h.01M7 12h.01M7 17h.01M12 7h.01M17 7h.01M12 17h.01M17 17h.01M12 12h.01M17 12h.01"/></svg>
-          扫描二维码
-        </button>
         <div class="err-msg" id="pairErr"></div>
       </div>
-      <p class="pair-hint">在电脑上打开桥接插件<br>扫描二维码或输入 6 位配对码</p>
+      <p class="pair-hint">在电脑上打开「远程连接」面板<br>扫描二维码或填入电脑地址</p>
     </section>
 
     <!-- 扫码弹层 -->
@@ -428,7 +425,7 @@ const S = {
   sessions:[], workspaces:[], activeWorkspaceId:null,
   activeSessionId:null, messages:[], models:[], currentModel:'',
   pending:new Map(), streamFrames:new Map(), busy:false,
-  host:'', publicKey:'', pagesUrl:'',
+  host:'', publicKey:'', pagesUrl:'', pairCode:'',
 }
 const LS='dshRemote.'
 const $=id=>document.getElementById(id)
@@ -709,12 +706,12 @@ async function initFromUrl(){
   // 只要求 h+k：二维码刻意不含配对码（码会过期），配对码一律走 /api/pair/code 实时获取
   if(host&&key){S.host=host;S.publicKey=key}
   else if(host&&code){S.host=host}  // 兼容旧二维码
-  if(code) fillCode(code)
-  // 主动向网关取当前有效码
+  if(code) S.pairCode=code
+  // 主动向网关取当前有效配对信息（码不展示给用户）
   if(S.host){
     try{
       const got=await fetchPairCode(S.host)
-      if(!got&&!code) $('pairErr').textContent='无法自动取码，请确认电脑端 dsh 正在运行'
+      if(!got&&!code) $('pairErr').textContent='无法从电脑获取配对信息，请确认 dsh 正在运行'
     }catch{
       if(!code) $('pairErr').textContent='无法连接电脑网关，请确认 dsh 正在运行'
     }
@@ -730,12 +727,6 @@ async function initFromUrl(){
     }catch{localStorage.removeItem(LS+'session')}
   }
 }
-function fillCode(code){
-  const ins=$('codeInputs').querySelectorAll('input')
-  for(let i=0;i<6;i++)ins[i].value=(code[i]||'')
-  // 不强制聚焦：让用户自由点击任意格修改
-}
-function readCode(){return [...$('codeInputs').querySelectorAll('input')].map(i=>i.value).join('')}
 // 地址规范化：接受完整 URL 或裸域名，统一成 host[:port]
 function normalizeHost(raw){
   let s=(raw||'').trim()
@@ -748,14 +739,21 @@ function normalizeHost(raw){
 }
 async function doPair(){
   $('pairErr').textContent=''
-  const code=readCode()
-  if(code.length!==6){$('pairErr').textContent='请输入 6 位配对码';return}
-  // 手动模式：从输入框取电脑地址（扫码时 S.host 已由二维码设置）
+  // 先确定地址（扫码时 S.host 已由二维码设置；手动时从输入框取）
   if(!S.host){
     const raw=$('hostInput')?.value||''
     S.host=normalizeHost(raw)
     if(!S.host){$('pairErr').textContent='请填写电脑地址（面板上显示的 https 地址）';return}
   }
+  // 配对码由页面从网关自动获取，用户不需要也不允许输入。
+  // 没取到（change 异步未完成 / 刚打开页面）就在这里主动等一次。
+  if(!S.pairCode){
+    const btn0=$('btnPair');btn0.disabled=true;btn0.textContent='正在连接电脑…'
+    try{ await fetchPairCode(S.host) }catch{ /* 下方统一报错 */ }
+    btn0.disabled=false;btn0.textContent='连接'
+  }
+  if(!S.pairCode){$('pairErr').textContent='无法从电脑获取配对信息，请确认地址正确且 dsh 正在运行';return}
+  const code=S.pairCode
   const btn=$('btnPair');btn.disabled=true;btn.textContent='连接中…'
   try{
     const id=await makeIdentity()
@@ -798,15 +796,18 @@ $('btnStatus').onclick=()=>toast('匿名对话模式即将开放')
 $('btnSearch').onclick=()=>toast('会话搜索即将开放')
 $('overlay').onclick=closeDrawer
 $('btnPair').onclick=doPair
-// 手动填完地址后自动取码（和扫码一样），取不到就保留用户手动输入
+// 地址一改动就作废之前取到的码，防止用旧码连到新地址
+$('hostInput')?.addEventListener('input',()=>{ S.pairCode='' })
+// 填完地址（失焦）后自动向该电脑获取配对信息
 $('hostInput')?.addEventListener('change',async()=>{
   const h=normalizeHost($('hostInput').value)
   if(!h)return
+  S.pairCode=''  // 换地址就作废旧码
   try{
     const ok=await fetchPairCode(h)
-    if(!ok) $('codeHint').textContent='该地址未返回配对码，请确认地址正确且电脑 dsh 在运行'
+    if(!ok) $('pairErr').textContent='该地址没有回应，请确认地址正确且电脑 dsh 在运行'
   }catch{
-    $('codeHint').textContent='无法连接该地址，请检查地址和网络'
+    $('pairErr').textContent='无法连接该地址，请检查地址和网络'
   }
 })
 $('btnSend').onclick=()=>send()
@@ -831,64 +832,6 @@ async function newConversation(){
   try{const r=await safeRequest('session.new',{});S.activeSessionId=r.sessionId;S.messages=[];S.streamFrames.clear();renderMessages();renderHeader();toast('已新建对话');await refreshAll()}
   catch{}
 }
-// 配对码输入框：支持点击任意格输入、自动跳下一空格、退格回删、方向键、整段粘贴
-const codeIns=$('codeInputs').querySelectorAll('input')
-// 固定跳到紧接着的下一格（不管是否有值，聚焦时会自动选中覆盖）
-function goTo(i){
-  if(i<0||i>=codeIns.length)return
-  codeIns[i].focus();codeIns[i].select()
-}
-function focusNext(from){goTo(from+1)}
-function focusPrev(from){goTo(from-1)}
-codeIns.forEach((inp,i)=>{
-  // 聚焦时选中，输入直接覆盖，不必先手动清空
-  inp.addEventListener('focus',()=>inp.select())
-  inp.addEventListener('click',()=>inp.select())
-
-  inp.addEventListener('input',()=>{
-    // 可能一次输入多位（自动填充 / 输入法），全部提取
-    const digits=inp.value.replace(/\D/g,'')
-    if(!digits){inp.value='';return}
-    if(digits.length===1){
-      inp.value=digits
-      focusNext(i)          // 跳到下一个空格，而不是固定 i+1
-    }else{
-      // 多位数：从当前格开始依次填入
-      for(let k=0;k<digits.length&&i+k<codeIns.length;k++) codeIns[i+k].value=digits[k]
-      focusNext(Math.min(i+digits.length-1,codeIns.length-1))
-    }
-  })
-
-  inp.addEventListener('keydown',e=>{
-    if(e.key==='Backspace'){
-      e.preventDefault()
-      if(inp.value){inp.value=''}       // 当前有值先清空
-      else if(i>0){focusPrev(i);codeIns[i-1].value=''}  // 空则退一格并删
-      return
-    }
-    if(e.key==='Delete'){e.preventDefault();inp.value='';return}
-    if(e.key==='ArrowLeft'){e.preventDefault();focusPrev(i);return}
-    if(e.key==='ArrowRight'){e.preventDefault();if(i<5)focusNext(i);return}
-    if(e.key==='Enter'){e.preventDefault();doPair();return}
-    // 只允许数字、退格、删除、方向键、Tab、Enter
-    if(!/^\d$/.test(e.key)&&!['Tab','Control','Meta','Alt','Shift'].includes(e.key)&&!e.ctrlKey&&!e.metaKey){
-      e.preventDefault()
-    }
-  })
-
-  inp.addEventListener('paste',e=>{
-    const t=(e.clipboardData||window.clipboardData).getData('text').replace(/\D/g,'').slice(0,6)
-    if(!t)return
-    e.preventDefault()
-    // 从第一格开始填充（粘贴完整码时符合直觉）
-    const start=t.length===6?0:i
-    for(let k=0;k<t.length&&start+k<codeIns.length;k++) codeIns[start+k].value=t[k]
-    // 跳到粘贴内容之后的下一格；粘满 6 位则留在最后一格
-    const end=Math.min(start+t.length-1,codeIns.length-1)
-    if(end<codeIns.length-1) goTo(end+1)
-  })
-})
-
 /* ============ 锁定缩放（iOS 兜底） ============ */
 ;(function lockZoom(){
   // iOS Safari 双指缩放
@@ -918,10 +861,8 @@ async function fetchPairCode(host){
   const r=await fetch(`${proto}//${host}/api/pair/code`,{cache:'no-store'})
   const o=await r.json()
   if(o.ok&&o.code){
-    fillCode(o.code)
-    // 明确告诉用户：码已自动填好，可直接点连接，也可手动改
-    const hint=$('codeHint')
-    if(hint) hint.textContent='已从电脑获取最新配对码，可直接点「连接」'
+    S.pairCode=o.code
+    if($('pairErr')) $('pairErr').textContent=''
   }
   return o.ok&&o.code
 }
@@ -1021,19 +962,18 @@ async function handleScanResult(text){
   if(!h){scanTip.textContent='二维码缺少电脑地址';scanRaf=requestAnimationFrame(scanLoop);return}
   S.host=h
   if(k) S.publicKey=k
-  if(p) fillCode(p)
+  if(p) S.pairCode=p
   stopScan()
 
-  // 关键：二维码不含配对码，扫完必须主动向网关取当前有效码
-  scanTip.textContent='已识别，正在获取配对码…'
+  // 二维码不含配对码，扫完必须主动向网关取配对信息（用户全程不接触码）
+  scanTip.textContent='已识别，正在连接电脑…'
   let got=false
   try{ got=await fetchPairCode(h) }catch{}
   if(got){
-    $('pairErr').textContent='已获取最新配对码，请点连接确认'
+    $('pairErr').textContent=''
     toast('已识别，请点连接')
   }else{
-    if(p) $('pairErr').textContent='已读取二维码信息，请点连接确认'
-    else $('pairErr').textContent='已识别，但无法自动取码，请确认电脑端网关运行'
+    if(!p) $('pairErr').textContent='已识别地址，但无法连接电脑网关，请确认 dsh 正在运行'
     toast('已识别')
   }
 }
