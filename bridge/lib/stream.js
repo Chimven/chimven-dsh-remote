@@ -77,23 +77,32 @@ export function createStream(services, sessionId, emit) {
     }
   })
 
+  // 解绑必须与 closed 标志解耦：turn/end 会先把 closed 置 true，
+  // 若把 offFrames/offEvents 放在 if(closed) 之后就会永久泄漏监听器。
+  let detached = false
+  function detach() {
+    if (detached) return
+    detached = true
+    offFrames()
+    offEvents()
+  }
+
   function close() {
+    detach()
     if (closed) return
     flush()
     closed = true
     if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
-    offFrames()
-    offEvents()
   }
 
   return {
     close,
     done,
     fail(err) {
+      detach()
       if (closed) return
       closed = true
       if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
-      offFrames(); offEvents()
       rejectDone(err)
     },
     emitCancelled() {

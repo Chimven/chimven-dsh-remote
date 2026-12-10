@@ -2,7 +2,7 @@
 
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, statSync } from 'node:fs'
 import { createStream } from './stream.js'
 import { readHistory } from './history.js'
 import { getActiveWorkspace, setActiveWorkspace } from './store.js'
@@ -105,15 +105,20 @@ export function createMethods({ services, config, log = () => {}, onStream }) {
           requestId: ctx.requestId,
         }, ac.signal)
 
+        let timeoutTimer
         const outcome = await Promise.race([
           stream.done,
-          new Promise((resolve) => setTimeout(() => resolve({ reason: 'timeout' }), 4 * 60 * 60 * 1000)),
+          new Promise((resolve) => {
+            timeoutTimer = setTimeout(() => resolve({ reason: 'timeout' }), 4 * 60 * 60 * 1000)
+            timeoutTimer.unref?.()   // 别让 4h timer 拖住进程退出
+          }),
         ])
         return { sessionId: sid, ...outcome, response: summarizeResponse(response) }
       } catch (e) {
         stream.fail(e)
         throw e
       } finally {
+        clearTimeout(timeoutTimer)   // 正常完成时撤掉 timer，避免累积泄漏
         activePrompt.delete(sid)
         stream.close()
       }
@@ -205,11 +210,16 @@ export function createMethods({ services, config, log = () => {}, onStream }) {
     }))
   }
 
+  let modelCache = null, modelCacheMtime = 0
   function readModelCatalog() {
     // 从 cordis.patch.yml 解析 llm-pi-ai provider 下的模型清单（不引入 yaml 依赖）
     try {
       const patchPath = join(DS_HOME, 'profiles/desktop/cordis.patch.yml')
       if (!existsSync(patchPath)) return []
+      // 配置很少变，按 mtime 缓存；避免每轮对话同步读文件+解析阻塞主线程
+      const mtime = statSync(patchPath).mtimeMs
+      if (modelCache && mtime === modelCacheMtime) return modelCache
+      modelCacheMtime = mtime
       const lines = readFileSync(patchPath, 'utf8').split(/\r?\n/)
       const models = []
       let inProviders = false
@@ -236,8 +246,10 @@ export function createMethods({ services, config, log = () => {}, onStream }) {
         if (nm && curId) { curName = nm[1].replace(/^["']|["']$/g, '').trim() }
       }
       flush()
-      // 去重
-      return models.filter((m, i) => models.findIndex((x) => x.id === m.id) === i)
+      // Set 去重（原 findIndex 是 O(n²)）
+      const seen = new Set()
+      modelCache = models.filter((m) => !seen.has(m.id) && seen.add(m.id))
+      return modelCache
     } catch {
       return []
     }

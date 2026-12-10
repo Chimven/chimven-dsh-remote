@@ -1,6 +1,6 @@
 // bridge/lib/store.js — 本地状态持久化（原子写）
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, chmodSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, chmodSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { generateIdentity } from './crypto.js'
@@ -55,14 +55,26 @@ export function saveState(state) {
   atomicWrite(STATE_FILE, state)
 }
 
+// 内存缓存：session.list 等方法每次都要读 activeWorkspaceId，
+// 而 state.json 只在 switch 时变，没必要每次同步 readFileSync+JSON.parse。
+let activeWsCache = null
+let activeWsMtime = 0
 export function setActiveWorkspace(workspaceId) {
   const s = loadState()
   s.activeWorkspaceId = workspaceId || null
   saveState(s)
+  activeWsCache = s.activeWorkspaceId
+  try { activeWsMtime = statSync(STATE_FILE).mtimeMs } catch { activeWsMtime = 0 }
 }
 
 export function getActiveWorkspace() {
-  return loadState().activeWorkspaceId
+  try {
+    const mtime = statSync(STATE_FILE).mtimeMs
+    if (activeWsCache !== null && mtime === activeWsMtime) return activeWsCache
+    activeWsMtime = mtime
+  } catch { /* 文件不存在时回退读取 */ }
+  activeWsCache = loadState().activeWorkspaceId
+  return activeWsCache
 }
 
 export function getStoreInfo() {

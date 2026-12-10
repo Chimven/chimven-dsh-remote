@@ -78,6 +78,7 @@ window.__ModuleLoader__.load({
       var lr = useState(false), loading = lr[0], setLoading = lr[1]
       var cr = useState(''), copied = cr[0], setCopied = cr[1]
       var ca = useState(''), copiedAddr = ca[0], setCopiedAddr = ca[1]
+      var cl = useState(''), copiedLan = cl[0], setCopiedLan = cl[1]
       var tg = useState(false), tunnelBusy = tg[0], setTunnelBusy = tg[1]
       var tf = useState(''), tunnelMsg = tf[0], setTunnelMsg = tf[1]
       // 强制刷新钩子：模块缓存更新时触发本实例重渲染（用递增计数保证 state 变化）
@@ -116,6 +117,14 @@ window.__ModuleLoader__.load({
         navigator.clipboard.writeText(data.publicUrl).then(function () {
           setCopiedAddr(true)
           setTimeout(function () { setCopiedAddr(false) }, 1600)
+        }).catch(function () {})
+      }
+
+      function copyLan() {
+        if (!data || !data.lan || !data.lan.urls.length) return
+        navigator.clipboard.writeText(data.lan.urls[0]).then(function () {
+          setCopiedLan(true)
+          setTimeout(function () { setCopiedLan(false) }, 1600)
         }).catch(function () {})
       }
 
@@ -228,6 +237,19 @@ window.__ModuleLoader__.load({
               '手机页面填入此地址即可连接，配对信息会自动获取。'
             ),
             h('button', { style: btn, onClick: copyAddress }, copiedAddr ? '已复制地址' : '复制电脑地址')
+          ),
+
+          // 局域网直连（同 WiFi 下绕过公网隧道限速）
+          data.lan && data.lan.urls.length && h('div', { style: card },
+            h('div', { style: { fontSize: '12px', opacity: .62, marginBottom: '8px' } }, '局域网直连 · 更快'),
+            h('div', { style: Object.assign({}, addressStyle, selectable) }, data.lan.urls[0]),
+            h('div', { style: Object.assign({}, muted, { marginBottom: '10px', fontSize: '11px', lineHeight: 1.6 }) },
+              '同一 WiFi 下手机扫码会自动走此地址，绕过公网隧道限速。首次使用需在手机浏览器信任本设备的 HTTPS 证书。'
+            ),
+            h('button', { style: btn, onClick: copyLan }, copiedLan ? '已复制' : '复制局域网地址'),
+            data.lan.urls.length > 1 && h('div', { style: Object.assign({}, muted, { marginTop: '8px', fontSize: '10px', opacity: .7 }) },
+              '其他网卡: ' + data.lan.urls.slice(1).join('  ')
+            )
           ),
 
           // 状态信息

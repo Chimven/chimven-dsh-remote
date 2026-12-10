@@ -145,7 +145,21 @@ node scripts/dev-server.mjs --port 37891
 
 Open `http://127.0.0.1:37891/` — the demo page fetches its pairing info automatically; just click Connect. Demo mode provides 2 workspaces, 3 sessions and a canned streaming reply.
 
-> Browsers only expose `crypto.subtle` on **HTTPS or localhost**. That is why local access must be `127.0.0.1`/`localhost`; reaching it over plain HTTP on a LAN IP will fail to encrypt. Use a tunnel (below) or your own HTTPS.
+> Browsers only expose `crypto.subtle` on **HTTPS or localhost**. Reaching the gateway over plain HTTP on a LAN IP will fail to encrypt. The plugin now auto-generates a self-signed cert (with LAN IP SAN) and serves HTTPS on port `37892`; phones on the same WiFi probe and prefer it, bypassing the rate-limited tunnel. Trust the cert once in the phone browser; until then it falls back to the tunnel.
+
+### Network requirements (important)
+
+After pairing, the plugin attempts a **WebRTC P2P DataChannel** (UDP direct) so chat traffic flows phone↔PC without the tunnel; only SDP/ICE signaling (a few hundred bytes) uses the tunnel once.
+
+**P2P requires outbound UDP and will NOT work on:**
+
+- ❌ **Campus networks, corporate/enterprise LANs** (UDP blocked or P2P restricted)
+- ❌ Many public WiFi networks (hotels, airports, cafés)
+- ❌ Networks behind strict firewalls/proxies
+
+**Recommended:** home broadband or a 4G/5G phone hotspot. Quick check: outbound UDP to `stun:stun.l.google.com:19302` must succeed.
+
+When P2P is unavailable it **automatically falls back to WebSocket over the tunnel** — features keep working, just at tunnel speed. On the same WiFi, LAN HTTPS direct connection takes priority and needs no UDP P2P.
 
 ### 1. Install the bridge plugin
 
@@ -203,7 +217,9 @@ Edit the `dsh-remote-bridge` section of `cordis.patch.yml` (or the profile's cop
 |---|---|---|
 | `enabled` | `true` | master switch |
 | `port` | `37891` | gateway port, loopback only |
-| `host` | `127.0.0.1` | never widen this |
+| `host` | `127.0.0.1` | loopback only (LAN gets its own HTTPS server) |
+| `lanEnabled` | `true` | serve HTTPS on 0.0.0.0 for same-WiFi direct connection |
+| `lanPort` | `37892` | LAN HTTPS port |
 | `transport` | `auto` | `auto` / `localhost-run` / `cloudflare` / `ngrok` / `custom` / `none` |
 | `publicUrl` | `''` | required when `transport: custom` |
 | `binDir` | `''` | where `cloudflared` / `ngrok` binaries are looked up |

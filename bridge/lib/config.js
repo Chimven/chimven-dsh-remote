@@ -4,6 +4,9 @@ export const DEFAULTS = Object.freeze({
   enabled: true,
   port: 37891,
   host: '127.0.0.1',
+  // 局域网直连：同一 WiFi 下手机走 HTTPS 直连，绕过公网隧道限速
+  lanEnabled: true,
+  lanPort: 37892,
   // 传输方案：auto | cloudflare | ngrok | localhost-run | custom | none
   transport: 'auto',
   // 自定义隧道（transport=custom 时使用）已拿到的公网 https 根地址

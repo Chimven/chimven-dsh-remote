@@ -82,8 +82,24 @@ node scripts/dev-server.mjs --port 37891
 演示模式提供 2 个工作区、3 个会话和模拟的流式回复；配对、E2E 加密、会话切换、消息收发都是真实链路。
 
 > 注意：浏览器的 `crypto.subtle` 只在 **HTTPS** 或 **localhost** 下可用。
-> 所以本地只能用 `127.0.0.1/localhost` 访问；手机通过局域网 IP（http）访问会无法加密，
-> 需要使用隧道（见下）或自签 HTTPS。
+> 所以本地只能用 `127.0.0.1/localhost` 访问；手机通过局域网 IP（http）访问会无法加密。
+> 插件现在会**自动生成含局域网 IP SAN 的自签证书**，在 `37892` 端口提供 HTTPS。
+> 同一 WiFi 下手机扫码会优先探测并直连该地址（绕过公网隧道限速）；未信任证书时自动回退隧道。
+> 首次使用需在手机浏览器信任证书一次——面板「局域网直连」卡片里有地址和说明。
+
+### 网络要求（重要）
+
+配对成功后，插件会尝试建立 **WebRTC P2P 数据通道**（UDP 直连），对话消息直接走手机↔电脑，不经过公网隧道——这是最快路径。SDP/ICE 信令只走一次隧道（几百字节）。
+
+**P2P 依赖 UDP 出站，以下网络无法使用：**
+
+- ❌ **校园网、企业网、公司内网**（通常封 UDP 或限制 P2P）
+- ❌ **部分公共 WiFi**（酒店、机场、咖啡厅的 guest 网络）
+- ❌ 严格防火墙/代理后的网络
+
+**推荐网络：** 家用宽带、手机 4G/5G 热点。判断方法：电脑能正常访问 Google STUN（`stun:stun.l.google.com:19302`）的 UDP 即支持。
+
+P2P 不可用时**自动回退到 WebSocket（走公网隧道）**——功能不受影响，只是速度受隧道限制。同一 WiFi 下则优先走局域网 HTTPS 直连（见上文），也不需要 UDP P2P。
 
 ## 快速开始
 
@@ -163,7 +179,9 @@ node -e "const fs=require('fs'),p=process.env.USERPROFILE+'/.dsh/profiles/deskto
 | 配置项 | 默认 | 说明 |
 |---|---|---|
 | `enabled` | `true` | 是否启用插件 |
-| `port` | `37891` | 本机网关监听端口 |
+| `port` | `37891` | 本机网关监听端口（仅回环） |
+| `lanEnabled` | `true` | 局域网 HTTPS 直连开关 |
+| `lanPort` | `37892` | 局域网 HTTPS 端口 |
 | `transport` | `auto` | 隧道方案：`auto` / `localhost-run` / `cloudflare` / `ngrok` / `custom` / `none` |
 | `publicUrl` | `''` | `transport=custom` 时的公网地址 |
 | `pagesUrl` | `''` | 手机页面地址（写进二维码） |

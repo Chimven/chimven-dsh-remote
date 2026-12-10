@@ -77,16 +77,27 @@ function applyInner(ctx, config = {}) {
     } catch { /* ignore */ }
   }
 
+  // 健康探测缓存：面板每 15s 轮询，若每次都真实穿隧道探测，
+  // 一小时就是 240 次完整往返，直接吃掉限速隧道的配额。
+  // 成功时 60s 内复用，失败时 15s 内复用（更快发现问题但不过载）。
+  let reachCache = { reachable: false, at: 0, url: '' }
   const tunnelController = {
     async status() {
       const active = !!(tunnel && tunnel.provider !== 'none')
       let reachable = false
       if (active) {
-        try {
-          const r = await fetch(tunnel.publicUrl + '/api/health', { signal: AbortSignal.timeout(6000) })
-          const o = await r.json()
-          reachable = !!o.ok
-        } catch { /* ignore */ }
+        const now = Date.now()
+        const ttl = reachCache.reachable ? 60000 : 15000
+        if (reachCache.url === tunnel.publicUrl && now - reachCache.at < ttl) {
+          reachable = reachCache.reachable
+        } else {
+          try {
+            const r = await fetch(tunnel.publicUrl + '/api/health', { signal: AbortSignal.timeout(6000) })
+            const o = await r.json()
+            reachable = !!o.ok
+          } catch { /* ignore */ }
+          reachCache = { reachable, at: now, url: tunnel.publicUrl }
+        }
       }
       return {
         enabled: active,
