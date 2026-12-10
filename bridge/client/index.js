@@ -256,9 +256,9 @@ window.__ModuleLoader__.load({
           h('div', { style: card },
             h('div', { style: { fontSize: '13px', fontWeight: 600, marginBottom: '10px' } }, '连接状态'),
             h('div', { style: muted },
-              h('span', { style: lamp(data.clients > 0 ? C_GREEN : (tunnelHealthy ? C_YELLOW : C_RED)) }),
+              h('span', { style: lamp(data.clients > 0 ? C_GREEN : C_YELLOW) }),
               data.clients > 0 ? ('已连接 ' + data.clients + ' 台设备')
-                : (tunnelHealthy ? '等待设备连接' : '等待连接（局域网/P2P 不受隧道影响）')
+                : '等待设备连接（同 WiFi 或 P2P 直连无需公网连接）'
             )
           ),
 
