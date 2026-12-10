@@ -1,5 +1,5 @@
 /* global window, fetch, setInterval, clearTimeout, setTimeout, navigator */
-// dsh-remote-bridge — 左侧栏面板：二维码 + 电脑地址 + 状态信息 + 隧道开关
+// dsh-remote-bridge — 左侧栏面板：二维码 + 电脑地址 + 局域网地址 + 状态信息 + 公网连接开关
 // 纯前端，只消费注入的 slots；数据来自 Host 网关 http://127.0.0.1:37891
 window.__ModuleLoader__.load({
   id: 'dsh-remote-bridge',
@@ -132,7 +132,7 @@ window.__ModuleLoader__.load({
         if (tunnelBusy) return
         var action = (tunnel && tunnel.enabled) ? 'stop' : 'start'
         setTunnelBusy(true)
-        setTunnelMsg(action === 'start' ? '正在连接公网隧道…' : '正在关闭…')
+        setTunnelMsg(action === 'start' ? '正在开启公网连接…' : '正在关闭…')
         fetch(BASE + '/api/tunnel/' + action, { method: 'POST' })
           .then(function (r) { return r.json() })
           .then(function (j) {
@@ -143,8 +143,8 @@ window.__ModuleLoader__.load({
               emit()
               load()  // 刷新二维码/链接（地址可能变了）
               setTunnelMsg(action === 'start'
-                ? (j.enabled ? '隧道已开启' : ('隧道开启失败：' + (j.note || '请检查网络后重试')))
-                : '隧道已关闭')
+                ? (j.enabled ? '公网连接已开启' : ('公网连接开启失败：' + (j.note || '请检查网络后重试')))
+                : '公网连接已关闭')
             } else {
               setTunnelMsg('操作失败：' + ((j && j.error) || '未知错误'))
             }
@@ -197,10 +197,10 @@ window.__ModuleLoader__.load({
 
         err && h('div', { style: { color: '#C4553F', fontSize: '13px', marginBottom: '14px' } }, err),
 
-        // ---- 隧道开关 ----
+        // ---- 公网连接（外出兜底通路；同 WiFi / P2P 不走这里）----
         h('div', { style: card },
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' } },
-            h('div', { style: { fontSize: '13px', fontWeight: 600 } }, '公网隧道'),
+            h('div', { style: { fontSize: '13px', fontWeight: 600 } }, '公网连接'),
             h('span', { style: { fontSize: '11px', opacity: .7 } },
               tunnelBusy ? '处理中…' : (tunnelUnknown ? '读取中…' : (tunnelOn ? '已开启' : '已关闭'))
             )
@@ -208,15 +208,15 @@ window.__ModuleLoader__.load({
           h('div', { style: Object.assign({}, muted, { marginBottom: '10px' }) },
             h('span', { style: lamp(tunnelUnknown ? C_GRAY : (tunnelHealthy ? C_GREEN : (tunnelOn ? C_YELLOW : C_RED))) }),
             tunnelUnknown ? '正在读取状态…'
-              : (tunnelHealthy ? '隧道通畅' : (tunnelOn ? '开启中或暂时不可达' : '已关闭（手机无法连接）'))
+              : (tunnelHealthy ? '外出可连' : (tunnelOn ? '开启中或暂时不可达' : '已关闭（外出时连不上）'))
           ),
           h('button', { style: tunnelBtn, onClick: toggleTunnel, disabled: tunnelBusy || tunnelUnknown },
-            tunnelBusy ? '请稍候…' : (tunnelUnknown ? '读取状态中…' : (tunnelOn ? '关闭隧道' : '开启隧道'))
+            tunnelBusy ? '请稍候…' : (tunnelUnknown ? '读取状态中…' : (tunnelOn ? '关闭公网连接' : '开启公网连接'))
           ),
           tunnelMsg && h('div', { style: { marginTop: '8px', fontSize: '11px', lineHeight: 1.5, color: (tunnelOn ? '#3aa675' : '#C4553F'), opacity: .9 } }, tunnelMsg),
           tunnelOn && tunnel.publicUrl && h('div', { style: Object.assign({}, muted, selectable, { marginTop: '8px', wordBreak: 'break-all', fontSize: '11px' }) }, tunnel.publicUrl),
           h('div', { style: Object.assign({}, muted, { marginTop: '8px', fontSize: '11px' }) },
-            '手机远程连接需要开启隧道；关闭后仅本机可用。'
+            '手机在外面时用这条通道；同一 WiFi 会走局域网直连，网络支持时优先走 P2P 直连，都不经过这里。'
           )
         ),
 
@@ -244,7 +244,7 @@ window.__ModuleLoader__.load({
             h('div', { style: { fontSize: '12px', opacity: .62, marginBottom: '8px' } }, '局域网直连 · 更快'),
             h('div', { style: Object.assign({}, addressStyle, selectable) }, data.lan.urls[0]),
             h('div', { style: Object.assign({}, muted, { marginBottom: '10px', fontSize: '11px', lineHeight: 1.6 }) },
-              '同一 WiFi 下手机扫码会自动走此地址，绕过公网隧道限速。首次使用需在手机浏览器信任本设备的 HTTPS 证书。'
+              '同一 WiFi 下手机扫码会自动走此地址，无需公网连接。首次使用需在手机浏览器信任本设备的 HTTPS 证书。'
             ),
             h('button', { style: btn, onClick: copyLan }, copiedLan ? '已复制' : '复制局域网地址'),
             data.lan.urls.length > 1 && h('div', { style: Object.assign({}, muted, { marginTop: '8px', fontSize: '10px', opacity: .7 }) },
@@ -258,7 +258,7 @@ window.__ModuleLoader__.load({
             h('div', { style: muted },
               h('span', { style: lamp(data.clients > 0 ? C_GREEN : (tunnelHealthy ? C_YELLOW : C_RED)) }),
               data.clients > 0 ? ('已连接 ' + data.clients + ' 台设备')
-                : (tunnelHealthy ? '等待设备连接' : '隧道未就绪，手机无法连接')
+                : (tunnelHealthy ? '等待设备连接' : '等待连接（局域网/P2P 不受隧道影响）')
             )
           ),
 

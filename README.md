@@ -2,7 +2,7 @@
 
 > End-to-end encrypted remote control for **DeepSeek Harness (dsh)** from any phone browser.
 > Read conversation history, switch workspaces, pick models, and send streaming messages —
-> every hop in between (tunnel, gateway, network) sees ciphertext only.
+> every hop in between (relay, gateway, network) sees ciphertext only.
 
 ![license](https://img.shields.io/badge/license-MIT-blue) ![node](https://img.shields.io/badge/node-%3E%3D22.13-green) ![deps](https://img.shields.io/badge/runtime%20deps-3-brightgreen)
 
@@ -14,14 +14,15 @@
 
 dsh ships a web UI, but it binds to `127.0.0.1` only, so a phone on the internet cannot reach it. The official IM plugin relays messages through a chat service rather than giving you the full client.
 
-Dsh Remote takes the opposite approach: **the dsh plugin on your PC is the server**. It dials out to a public tunnel and exposes itself, and your phone browser talks to it directly. There is no third-party application server anywhere in the path:
+Dsh Remote takes the opposite approach: **the dsh plugin on your PC is the server**, and your phone browser talks to it directly. The fastest available path is chosen automatically; the public tunnel is only the fallback for when you are away from home:
 
 ```
-Phone browser ──WSS (ciphertext)──> public tunnel ──WS (loopback)──> PC plugin gateway ──> dsh internals
- (static page)                  [sees ciphertext]                 [decrypt + whitelist]   ctx.get / ctx.on
+① Same WiFi     phone ──HTTPS (self-signed)──> PC gateway ──> dsh     fastest, no public net needed
+② P2P direct    phone ──WebRTC DataChannel (UDP)──> PC gateway ──> dsh   point-to-point; signaling uses the relay once
+③ Public relay  phone ──WSS (ciphertext)──> tunnel ──WS (loopback)──> PC gateway ──> dsh   away-from-home fallback
 ```
 
-GitHub Pages only hosts static HTML. The tunnel only forwards bytes. All business logic and all access to dsh live on your own machine.
+All three paths carry the same encrypted envelopes — switching paths never affects pairing or features, only speed. GitHub Pages only hosts static HTML; all business logic and access to dsh live on your own machine. See [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 The session key is negotiated over ECDH (P-256) during pairing and never leaves the two endpoints, so even a tunnel operator who logs every packet learns nothing about your conversations.
 
@@ -36,7 +37,7 @@ The session key is negotiated over ECDH (P-256) during pairing and never leaves 
 - **Connection state** — connected / reconnecting / PC offline, exponential backoff auto-reconnect
 - **End-to-end encryption** — ECDH P-256 + HKDF-SHA256 + AES-256-GCM; a short-lived one-time code is negotiated automatically, never typed by the user
 - **In-app QR scanner** — the phone page can open the camera and scan a pairing QR directly (jsQR loaded on demand; works under the page's CSP)
-- **dsh sidebar panel** — a "远程连接" panel on the left sidebar shows the QR, the **PC address** (with copy button), connection status and a **tunnel on/off switch** with red/amber/green status lamps. State is cached at module level so switching panels never flashes a false "disconnected".
+- **dsh sidebar panel** — a "远程连接" panel on the left sidebar shows the QR, the **PC address** and LAN address (with copy buttons), connection status and a **public-relay on/off switch** (away-from-home fallback) with red/amber/green status lamps. State is cached at module level so switching panels never flashes a false "disconnected".
 
 ### The phone page
 
