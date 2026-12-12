@@ -33,7 +33,9 @@ The session key is negotiated over ECDH (P-256) during pairing and never leaves 
 - **Conversation history** — sessions grouped by workspace, full message history, with dsh system-injected messages filtered out
 - **Workspace switching** — switch the active workspace; new sessions land in the right one
 - **Model selection** — reads the model list from dsh config and selects a model
+- **Reasoning effort** — per-model effort level written into the dsh config's `defaultEffort` (restart dsh to apply)
 - **Full chat** — stream messages both ways, collapsible reasoning, token usage, Markdown and code blocks
+- **Deliverables** — files presented in a session are listed by name and description
 - **Connection state** — connected / reconnecting / PC offline, exponential backoff auto-reconnect
 - **End-to-end encryption** — ECDH P-256 + HKDF-SHA256 + AES-256-GCM; a short-lived one-time code is negotiated automatically, never typed by the user
 - **In-app QR scanner** — the phone page can open the camera and scan a pairing QR directly (jsQR loaded on demand; works under the page's CSP)
