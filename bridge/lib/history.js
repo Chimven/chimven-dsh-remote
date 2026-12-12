@@ -73,31 +73,67 @@ const SYSTEM_PREFIXES = [
   'Current runtime context.',
   'Time sampled while preparing turn',
   'Browser time zone for this request:',
+  '<system-reminder>',
 ]
+// 单条正文上限：历史里 reasoning 可达数十 KB，全量下发会撑爆限速隧道并拖慢加载。
+// 手机端看的是对话内容，超长思考过程截断即可。
+const MAX_TEXT = 12000
+
+/** 从内容块数组里提取正文（text）与思考（reasoning），忽略 tool-call 等内部块 */
+function extractContent(content) {
+  let text = '', reasoning = ''
+  if (typeof content === 'string') return { text: content, reasoning }
+  if (!Array.isArray(content)) return { text, reasoning }
+  for (const c of content) {
+    if (!c || typeof c.text !== 'string') continue
+    if (c.type === 'text') text += c.text
+    else if (c.type === 'reasoning') reasoning += c.text
+  }
+  return { text, reasoning }
+}
 
 export function projectEvents(events, limit = 300) {
   const out = []
   if (!Array.isArray(events)) return out
   for (const ev of events) {
     if (!ev || typeof ev.type !== 'string') continue
-    if (ev.type === 'user/message' || ev.type === 'assistant/message') {
-      const role = ev.type.startsWith('user') ? 'user' : 'assistant'
-      const content = ev.data?.content
-      let text = ''
-      if (typeof content === 'string') text = content
-      else if (Array.isArray(content)) {
-        text = content
-          .filter((c) => c && (c.type === 'text' || typeof c.text === 'string'))
-          .map((c) => c.text || '')
-          .join('')
-      }
-      if (!text && typeof ev.data?.text === 'string') text = ev.data.text
-      if (!text) continue
-      if (SYSTEM_PREFIXES.some((p) => text.startsWith(p))) continue
-      out.push({ role, text, time: ev.time })
-    }
+    if (ev.type !== 'user/message' && ev.type !== 'assistant/message') continue
+    const isAssistant = ev.type === 'assistant/message'
+    const d = ev.data || {}
+    // 关键：assistant 的真实结构在 data.message.content，不是 data.content（历史曾因此全丢）
+    const content = isAssistant ? (d.message?.content ?? d.content) : d.content
+    const { text: body, reasoning } = extractContent(content)
+    let text = body || (typeof d.text === 'string' ? d.text : '')
+    if (!text && !reasoning) continue
+    // 系统注入的用户消息（审批策略变更等）不算真实对话
+    if (SYSTEM_PREFIXES.some((p) => text.startsWith(p))) continue
+    if (!isAssistant && d.source?.kind && d.source.kind !== 'user') continue
+    if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT) + '\n…(已截断)'
+    const msg = { role: isAssistant ? 'assistant' : 'user', text: text || '(仅思考)', time: ev.time }
+    // 思考过程不下发历史：实时流式时已展示过，且 70 条 reasoning 会让响应膨胀到 125KB，
+    // 超过 P2P 64KB 上限被迫走慢速隧道，拖慢历史加载。如需回溯可后续单独按需拉取。
+    // 产物文件：dsh 用独立事件 deliverables/presented，在下方单独投影为 files 字段
+    out.push(msg)
   }
   return out.slice(-limit)
+}
+
+/** 从事件流里提取产物文件（dsh 事件 deliverables/presented），按会话维度聚合 */
+export function projectDeliverables(events) {
+  const files = []
+  if (!Array.isArray(events)) return files
+  for (const ev of events) {
+    if (ev?.type !== 'deliverables/presented') continue
+    for (const f of ev.data?.files || []) {
+      if (!f || typeof f.path !== 'string') continue
+      files.push({
+        name: f.path.split(/[\\/]/).pop() || f.path,
+        description: typeof f.description === 'string' ? f.description : '',
+        time: ev.time,
+      })
+    }
+  }
+  return files
 }
 
 /** 三级回退读取历史 */
@@ -106,7 +142,7 @@ export async function readHistory(services, sessionId, limit = 300) {
   const snap = services.sessionSnapshot(sessionId)
   const snapEvents = Array.isArray(snap) ? snap : snap?.events
   if (Array.isArray(snapEvents) && snapEvents.length) {
-    return { messages: projectEvents(snapEvents, limit), source: 'snapshot' }
+    return { messages: projectEvents(snapEvents, limit), files: projectDeliverables(snapEvents), source: 'snapshot' }
   }
 
   // 2) sessionQuery
@@ -115,7 +151,7 @@ export async function readHistory(services, sessionId, limit = 300) {
     try {
       const surface = await query.readSurface(sessionId)
       if (Array.isArray(surface?.events) && surface.events.length) {
-        return { messages: projectEvents(surface.events, limit), source: 'surface' }
+        return { messages: projectEvents(surface.events, limit), files: projectDeliverables(surface.events), source: 'surface' }
       }
     } catch { /* fall through */ }
   }
@@ -130,10 +166,10 @@ export async function readHistory(services, sessionId, limit = 300) {
         const events = raw.split('\n').filter(Boolean).map((line) => {
           try { return JSON.parse(line) } catch { return null }
         }).filter(Boolean)
-        return { messages: projectEvents(events, limit), source: 'file' }
+        return { messages: projectEvents(events, limit), files: projectDeliverables(events), source: 'file' }
       } catch { /* fall through */ }
     }
   }
 
-  return { messages: [], source: 'none' }
+  return { messages: [], files: [], source: 'none' }
 }

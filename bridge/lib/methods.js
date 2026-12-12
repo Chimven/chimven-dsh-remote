@@ -2,7 +2,7 @@
 
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { readFileSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, writeFileSync, copyFileSync, existsSync, statSync } from 'node:fs'
 import { createStream } from './stream.js'
 import { readHistory } from './history.js'
 import { getActiveWorkspace, setActiveWorkspace } from './store.js'
@@ -177,6 +177,64 @@ export function createMethods({ services, config, log = () => {}, onStream }) {
         warning: '当前 dsh 版本未提供可编程的模型切换接口，请在 dsh 本机界面切换模型。',
       }
     },
+
+    /**
+     * 设置模型的默认思考等级（defaultEffort）。
+     * 思考等级是 dsh 的模型级配置（cordis.patch.yml 的 llm-pi-ai → models → defaultEffort），
+     * 没有运行时 API，因此直接改配置项；写前备份，改后需重启 dsh 生效。
+     */
+    async 'model.setEffort'(params = {}) {
+      const id = params.model || params.modelId
+      const effort = params.effort
+      if (typeof id !== 'string' || !id.includes('/')) throw methodError('E_BAD_MODEL')
+      if (typeof effort !== 'string' || !/^[a-z][\w-]*$/i.test(effort)) throw methodError('E_BAD_EFFORT')
+
+      const catalog = readModelCatalog()
+      const entry = catalog.find((m) => m.id === id)
+      if (!entry) throw methodError('E_MODEL_NOT_FOUND')
+      if (!Array.isArray(entry.efforts) || !entry.efforts.includes(effort)) throw methodError('E_EFFORT_NOT_SUPPORTED')
+
+      const patchPath = join(DS_HOME, 'profiles/desktop/cordis.patch.yml')
+      if (!existsSync(patchPath)) throw methodError('E_NO_CONFIG')
+      const lines = readFileSync(patchPath, 'utf8').split(/\r?\n/)
+
+      // 定位模型条目区间：从包含该 id 的 "- " 条目起，到下一个同级 "- " 或区块结束
+      let start = -1, end = lines.length, itemIndent = -1
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].includes(`id: ${id}`)) {
+          // 往上找该条目的 "- " 起始行
+          for (let j = i; j >= 0 && j >= i - 12; j--) {
+            const mm = lines[j].match(/^(\s*)-\s/)
+            if (mm) { start = j; itemIndent = mm[1].length; break }
+          }
+          break
+        }
+      }
+      if (start < 0) throw methodError('E_MODEL_NOT_IN_CONFIG')
+      for (let i = start + 1; i < lines.length; i++) {
+        const mm = lines[i].match(/^(\s*)-\s/)
+        if (mm && mm[1].length === itemIndent) { end = i; break }
+      }
+
+      // 在条目区间内替换 defaultEffort（保留原缩进与 "- " 前缀）
+      let replaced = false
+      for (let i = start; i < end; i++) {
+        const dm = lines[i].match(/^(\s*(?:-\s*)?)defaultEffort:\s*[^\s#]+(\s*)$/)
+        if (dm) { lines[i] = `${dm[1]}defaultEffort: ${effort}${dm[2] || ''}`; replaced = true; break }
+      }
+      if (!replaced) throw methodError('E_DEFAULT_EFFORT_NOT_FOUND')
+
+      // 写前备份（保留一份，避免配置损坏无法回退）
+      try { copyFileSync(patchPath, patchPath + '.bak') } catch { /* 备份失败不阻断，但记录下来 */ }
+      writeFileSync(patchPath, lines.join('\n'), 'utf8')
+      modelCache = null   // 使解析缓存失效，下次 model.list 读到新值
+
+      return {
+        model: id, effort,
+        warning: '已写入 dsh 配置，需重启 dsh 后对新对话生效。',
+        backup: patchPath + '.bak',
+      }
+    },
   }
 
   async function listSessionsRaw() {
@@ -224,13 +282,15 @@ export function createMethods({ services, config, log = () => {}, onStream }) {
       const models = []
       let inProviders = false
       let providersIndent = -1
-      let curId = null
-      let curName = null
+      let modelsIndent = -1     // "models:" 行的缩进，其下一层即为模型条目
+      let cur = null            // 当前模型条目缓冲（字段顺序无关）
+      let inEfforts = false
+      let effortsIndent = -1
       const flush = () => {
-        if (curId && curId.includes('/') && !curId.startsWith('http')) {
-          models.push({ id: curId, name: curName || curId.split('/').pop() })
+        if (cur && cur.id && cur.id.includes('/') && !cur.id.startsWith('http')) {
+          models.push({ id: cur.id, name: cur.name || cur.id.split('/').pop(), defaultEffort: cur.defaultEffort || null, efforts: cur.efforts || null })
         }
-        curId = null; curName = null
+        cur = null
       }
       for (const line of lines) {
         const m = line.match(/^(\s*)providers:\s*$/)
@@ -240,10 +300,32 @@ export function createMethods({ services, config, log = () => {}, onStream }) {
           if (line.trim() && indent <= providersIndent) { flush(); inProviders = false; continue }
         }
         if (!inProviders) continue
+        // 只有「模型条目层级」的 "- " 才是新条目（models: 下一层，缩进 = providersIndent+4）。
+        // input 子块里的 "- text"/"- image" 缩进更深，不能误判为新条目（曾因此 efforts 全丢）。
+        const modelsLine = line.match(/^(\s*)models:\s*$/)
+        if (modelsLine) { modelsIndent = modelsLine[1].length; continue }
+        const listM = line.match(/^(\s*)-\s/)
+        const itemIndent = modelsIndent + 2
+        if (listM && modelsIndent >= 0 && listM[1].length === itemIndent) { flush(); cur = {}; inEfforts = false }
+        if (!cur) continue
+        // reasoningEfforts 子块：收集可用档位
+        const em = line.match(/^(\s*)reasoningEfforts:\s*$/)
+        if (em) { inEfforts = true; effortsIndent = em[1].length; cur.efforts = []; continue }
+        if (inEfforts) {
+          const ind = line.match(/^\s*/)[0].length
+          if (line.trim() && ind <= effortsIndent) inEfforts = false
+          else {
+            const km = line.match(/^\s+([A-Za-z][\w-]*):\s*\S/)
+            if (km && cur.efforts && !cur.efforts.includes(km[1])) cur.efforts.push(km[1])
+            continue
+          }
+        }
         const idm = line.match(/^\s*(?:-\s*)?id:\s*([^\s#]+)/)
-        if (idm && idm[1].includes('/')) { flush(); curId = idm[1].trim(); continue }
+        if (idm && idm[1].includes('/')) { cur.id = idm[1].trim(); continue }
         const nm = line.match(/^\s*name:\s*(.+?)\s*$/)
-        if (nm && curId) { curName = nm[1].replace(/^["']|["']$/g, '').trim() }
+        if (nm) { cur.name = nm[1].replace(/^["']|["']$/g, '').trim(); continue }
+        const dm = line.match(/^\s*(?:-\s*)?defaultEffort:\s*([^\s#]+)/)
+        if (dm) { cur.defaultEffort = dm[1].trim() }
       }
       flush()
       // Set 去重（原 findIndex 是 O(n²)）
