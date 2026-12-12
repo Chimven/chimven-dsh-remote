@@ -1308,6 +1308,16 @@ $('btnScanClose').onclick=stopScan
 $('scanBd').onclick=stopScan
 addEventListener('keydown',(e)=>{if(e.key==='Escape'&&scanSheet.classList.contains('show'))stopScan()})
 
+// 刷新/返回时清掉上次的「请填写电脑地址」提示：iOS bfcache 会恢复整个 DOM 文本，
+// 导致这条本该只在点过「连接」后才出现的错误，一刷新就挂在页面上。
+// 只清这一条，不动 initFromUrl 异步写入的其他真实错误。
+function clearStaleAddressHint(){
+  const el=$('pairErr')
+  if(el&&el.textContent.includes('请填写电脑地址')) el.textContent=''
+}
+clearStaleAddressHint()
+addEventListener('pageshow',clearStaleAddressHint)   // bfcache 恢复时 JS 不重跑，靠这个事件兜底
+
 // 最后初始化：此时所有函数与模块级变量都已就绪
 initFromUrl()
 </script>
